@@ -131,6 +131,16 @@ impl<T> Handles<T> {
             items: HashMap::new(),
         }
     }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn active_count(&self) -> usize {
+        self.items.len()
+    }
+    /// A detached mount may never receive release for outstanding descriptors.
+    /// Keep already borrowed Arc handles valid, but stop admitting new opens.
+    pub fn close_all(&mut self) {
+        self.limit = 0;
+        self.items.clear();
+    }
     pub fn open(&mut self, node: Arc<Node>, state: T) -> Result<u64, TableError> {
         if self.items.len() >= self.limit {
             return Err(TableError::Full);

@@ -2,7 +2,7 @@
 
 An independent Rust project to mount an existing RustFS bucket as a local directory through the S3 API.
 
-**M4 development for v0.1.0** · Browse directories and read objects through a Linux FUSE mount. This project is unaffiliated with the RustFS maintainers.
+**v0.1.0 release preparation** · Browse directories and read objects through a Linux FUSE mount. This project is unaffiliated with the RustFS maintainers.
 
 The first release targets read-only Linux mounts. An object called `reports/2026/data.csv` should appear at `<mountpoint>/reports/2026/data.csv`. Existing S3 clients keep using the same objects. The client needs no server changes or external metadata database.
 
@@ -18,17 +18,56 @@ See the [v0.1.x roadmap and release criteria (中文)](docs/roadmap.zh-CN.md).
 
 ## 中文简介
 
-rustfs-fuse 计划通过标准 S3 API 将已有的 RustFS 桶挂载为本地目录。首版聚焦 Linux 只读访问，保留原始对象和路径。M4 支持 Linux 目录浏览、属性查询、顺序读取和随机读取，仍在开发中。
+rustfs-fuse 通过标准 S3 API 将已有的 RustFS 桶挂载为本地目录。首版聚焦 Linux 只读访问，保留原始对象和路径。已支持 Linux 目录浏览、属性查询、顺序读取和随机读取，尚未正式发布。见 [M5 验收与候选包](docs/m5.zh-CN.md)。
 
 [竞品技术调研](docs/research.zh-CN.md) · [架构设计](docs/architecture.zh-CN.md) · [v0.1.0 开发任务](docs/v0.1.0.zh-CN.md)
 
+## Build or install on Linux
+
+For a source build, install rustup, GCC, CMake, make and FUSE 3 (on Debian
+13 use `sudo apt install build-essential cmake fuse3 ca-certificates`).
+The checked-in toolchain file selects Rust 1.98.1.
+
+```sh
+cargo build --locked --release --bin rustfs-fuse
+install -Dm755 target/release/rustfs-fuse "$HOME/.local/bin/rustfs-fuse"
+```
+
+Alternatively, with the Linux x86_64 GNU candidate and its trusted checksum
+file in the same directory, use a recent glibc system with FUSE 3 and CA
+certificates. Debian 13 is the tested userspace. No kernel driver is bundled.
+
+```sh
+sha256sum -c SHA256SUMS &&
+  tar -xzf rustfs-fuse-v0.1.0-linux-x86_64.tar.gz &&
+  install -Dm755 rustfs-fuse-v0.1.0-linux-x86_64/rustfs-fuse "$HOME/.local/bin/rustfs-fuse"
+```
+
+## Reader permissions
+
+Use a dedicated identity with this policy, replacing both bucket references.
+Keep the bucket private. Grant write access only to a separate data producer.
+Choose a configured AWS profile with `export AWS_PROFILE=rustfs-reader` or
+supply environment credentials through a secret manager. Use a trusted HTTPS
+origin. Do not put credentials in the URL, command line or repository.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::example-bucket"},
+    {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::example-bucket/*"}
+  ]
+}
+```
+
 ## Read-only mount (Linux)
 
-Use Rust 1.98.1, a C toolchain, CMake, FUSE 3, access to /dev/fuse and an empty directory. Set up the AWS SDK credential chain for a trusted endpoint with ListBucket and GetObject access. Replace the example endpoint and bucket. Keep the mount process running in the foreground.
+Use a non-root account with access to /dev/fuse and an empty mountpoint. Replace the example endpoint and bucket. Keep the mount process running in the foreground.
 
 ```sh
 mkdir -p "$HOME/rustfs-view"
-cargo run --locked -- mount example-bucket "$HOME/rustfs-view" --endpoint https://storage.example.org --read-only
+"$HOME/.local/bin/rustfs-fuse" mount example-bucket "$HOME/rustfs-view" --endpoint https://storage.example.org --read-only
 ```
 
 From a second terminal, inspect the directory and unmount it.
@@ -47,13 +86,21 @@ Each file open binds its length and quoted ETag. A conditional range read that d
 
 For isolated tests, build the lab image below. Run `bash lab/s3.sh directory` for the [directory checks](docs/m3.zh-CN.md) or `bash lab/s3.sh read` for [read, replacement and write protection checks](docs/m4.zh-CN.md). These scripts create disposable buckets and require a local Docker engine with FUSE access.
 
-## M2 local configuration check
+## Troubleshooting
+
+- If mounting fails, check `test -c /dev/fuse`, `fusermount3 -V`, device permissions and that the mountpoint is empty. Run as the mount owner.
+- For access denied, verify the selected profile, signing region (default `us-east-1`), clock, bucket policy and endpoint. Use `--check-s3` below. A successful listing alone does not prove object access.
+- For missing paths check case, key spelling and same-name prefixes. For ESTALE close and reopen. For timeouts or EIO check connectivity and server logs before retrying and verify copied bytes.
+- For a busy mount close files and leave the directory in every shell before retrying `fusermount3 -u`. For a disconnected mount unmount before restarting.
+- Listing buffers a snapshot before returning the first entry. Large directories and repeated stat calls can be expensive. See the [measured costs](docs/t20/README.md).
+
+## Local configuration check
 
 With Rust 1.98.1, use an empty directory to check the CLI locally. The command does not load credentials, contact S3 or mount a filesystem. Omit credentials from the endpoint. Plain HTTP requires a loopback host and explicit opt-in.
 
 ```sh
 mountpoint=$(mktemp -d)
-cargo run --locked -- mount example-bucket "$mountpoint" --endpoint http://127.0.0.1:9000 --allow-http --check-config
+"$HOME/.local/bin/rustfs-fuse" mount example-bucket "$mountpoint" --endpoint http://127.0.0.1:9000 --allow-http --check-config
 rmdir "$mountpoint"
 cargo test --locked --all-targets
 ```
@@ -64,13 +111,13 @@ With an existing AWS SDK credential profile or environment credentials for a **t
 
 ```sh
 mountpoint=$(mktemp -d)
-cargo run --locked -- mount example-bucket "$mountpoint" --endpoint https://storage.example.org --region us-east-1 --check-s3
+"$HOME/.local/bin/rustfs-fuse" mount example-bucket "$mountpoint" --endpoint https://storage.example.org --region us-east-1 --check-s3
 rmdir "$mountpoint"
 ```
 
 This invokes path-style ListObjectsV2 with a one-key limit. Success checks ListBucket permission only. For a disposable local test of GetObject, conditional ranges and credential rejection, build the lab image below and run `bash lab/s3.sh sdk`. The SDK lab uses a temporary bucket and separates the writer from the reader. See [M2 validation](docs/m2.zh-CN.md).
 
-## M1 development checks
+## Development checks
 
 Run from the repository root with Docker on a local Linux engine supporting /dev/fuse and SYS_ADMIN. The S3 lab also requires Bash, curl, OpenSSL and MinIO Client (mc). Use an isolated development machine.
 
@@ -91,3 +138,15 @@ bash lab/s3.sh bench "$PWD/t05-$(date +%s)"
 ```
 
 See the [test protocol, findings and limitations](docs/t05/README.md) and [five-run medians](docs/t05/summary.md). The benchmark does not measure rustfs-fuse itself.
+
+## Integration and release checks
+
+After building the lab image above, run `bash lab/verify.sh "/tmp/rff-check-$(date +%s)"`
+on a trusted isolated host. Exit 77 means FUSE prerequisites were unverified.
+Ordinary CI does not request device access. See the [acceptance report and
+packaging instructions](docs/m5.zh-CN.md) and [T20 comparison](docs/t20/README.md).
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE) and [CHANGELOG](CHANGELOG.md).
+Binary bundles include a third-party inventory and dependency notices.

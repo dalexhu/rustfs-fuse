@@ -240,3 +240,22 @@ async fn only_version_failures_poison_an_open_handle() {
         }
     }
 }
+
+#[tokio::test]
+async fn detached_handles_drain_and_late_opens_cannot_repopulate_the_table() {
+    let s = Script::default();
+    let table = Inodes::new(3);
+    let node = fixture(&s, &table).await;
+    let files = Files::new(2);
+    head(&s, 2, Some("\"v1\""));
+    let id = files.open(&s, node.clone(), false).await.unwrap();
+    let in_flight = files.get(id, node.id).unwrap();
+    files.close_all();
+    assert!(files.get(id, node.id).is_err());
+    assert_eq!(in_flight.state.length, 2);
+    head(&s, 2, Some("\"v1\""));
+    assert_eq!(
+        files.open(&s, node, false).await,
+        Err(OpenError::Table(TableError::Full))
+    );
+}

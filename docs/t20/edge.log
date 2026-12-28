@@ -1,0 +1,6 @@
+Directory snapshot skipped=0 conflicts=1
+rustfs-fuse edge ['a', 'a-1'] directory True child True
+s3fs edge ['a-1', 'a'] directory False child False
+rclone edge ['a', 'a-1'] directory False child False
+s3fs-v2 edge ['a-1', 'a'] directory False child False
+rclone-zero edge ['a', 'a-1'] directory False child False

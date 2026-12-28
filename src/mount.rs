@@ -83,6 +83,24 @@ fn fill(snapshot: &Snapshot, offset: i64, mut reply: ReplyDirectory) {
     }
 }
 impl Filesystem for Files {
+    fn destroy(&mut self) {
+        // Lazy unmount can skip release. Report outstanding entries separately
+        // from the post-cleanup counts so ordinary release regressions remain visible.
+        let files = self.files.as_ref().map_or(0, |f| f.active_count());
+        let dirs = self.dirs.active_count();
+        self.dirs.close_all();
+        if let Some(table) = &self.files {
+            table.close_all();
+        }
+        if std::env::var_os("RUSTFS_FUSE_LAB_STATS").is_some() {
+            eprintln!(
+                "destroy outstanding_files={files} outstanding_dirs={dirs} files={} dirs={} tasks={}",
+                self.files.as_ref().map_or(0, |f| f.active_count()),
+                self.dirs.active_count(),
+                self.executor.active_count()
+            );
+        }
+    }
     fn lookup(&mut self, _: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEntry) {
         let Some(parent) = self.nodes.get(parent) else {
             return reply.error(libc::ESTALE);

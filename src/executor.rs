@@ -110,6 +110,10 @@ impl Executor {
         cancel
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn active_count(&self) -> usize {
+        self.tasks.len()
+    }
     /// Consuming self prevents admission racing with the drain.
     pub async fn shutdown(self) {
         self.stop.cancel();

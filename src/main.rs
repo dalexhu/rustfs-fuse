@@ -3,10 +3,7 @@ use std::{path::PathBuf, process::ExitCode};
 use url::{Host, Url};
 
 #[derive(Parser)]
-#[command(
-    version,
-    about = "Read-only RustFS client for Linux (development build)"
-)]
+#[command(version, about = "Read-only RustFS client for Linux")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

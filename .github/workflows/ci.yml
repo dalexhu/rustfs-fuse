@@ -6,8 +6,18 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked --all-targets
-      - run: cargo build --locked --all-targets
+      - run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - run: cargo clippy --locked --offline --all-targets -- -D warnings
+      - run: cargo test --locked --offline --all-targets
+      - run: cargo build --locked --offline --all-targets
+      - name: Validate lab scripts and benchmark reports
+        run: |
+          for script in lab/*.sh; do bash -n "$script"; done
+          python3 -m compileall -q lab
+          for suite in docs/t05 docs/t20; do
+            python3 lab/summarize.py "$suite" | diff - "$suite/summary.md"
+          done

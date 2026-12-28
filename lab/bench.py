@@ -1,4 +1,4 @@
-"""Read-only T05 runner, inside the isolated reader container."""
+"""Read-only T05/T20 runner, inside the isolated reader container."""
 
 import concurrent.futures as cf
 import contextlib
@@ -52,7 +52,10 @@ def mounted(tool):
         creds.write_text(
             os.environ["READER"] + ":" + os.environ["READER_SECRET"] + "\n"
         )
-        if tool.startswith("s3fs"):
+        if tool == "rustfs-fuse":
+            cmd = ["/client/rustfs-fuse", "mount", bucket, str(root),
+                   "--endpoint", endpoint, "--allow-http", "--read-only"]
+        elif tool.startswith("s3fs"):
             opt = f"ro,url={endpoint},use_path_request_style,passwd_file={creds}"
             if tool == "s3fs-v2":
                 opt += ",listobjectsv2"
@@ -181,6 +184,8 @@ def measure(root, n, random_io):
 
 def run():
     tools = ["s3fs", "rclone", "direct", "s3fs-v2", "rclone-zero"]
+    if sys.argv[1] == "compare":
+        tools.insert(0, "rustfs-fuse")
     for rep in range(5):
         for n in [1, 8] if rep % 2 == 0 else [8, 1]:
             for tool in tools[rep:] + tools[:rep]:
@@ -204,6 +209,8 @@ def run():
                         print(json.dumps(result), flush=True)
                     if root and rep == 0 and n == 1:
                         path = root / "edge" / "a"
+                        if tool == "rustfs-fuse":
+                            assert path.is_dir() and (path / "b").is_file()
                         print(
                             tool,
                             "edge",
@@ -217,5 +224,5 @@ def run():
                         )
 
 
-if __name__ == "__main__" and sys.argv[1] == "run":
+if __name__ == "__main__" and sys.argv[1] in ("run", "compare"):
     run()

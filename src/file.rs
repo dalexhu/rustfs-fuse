@@ -34,6 +34,13 @@ pub struct Version {
 
 pub struct Files(Mutex<Handles<Version>>);
 impl Files {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn active_count(&self) -> usize {
+        self.0.lock().unwrap().active_count()
+    }
+    pub fn close_all(&self) {
+        self.0.lock().unwrap().close_all();
+    }
     pub fn new(limit: usize) -> Self {
         Self(Mutex::new(Handles::new(limit)))
     }
