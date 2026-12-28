@@ -1,0 +1,159 @@
+40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0  rustfs-fuse-v0.2.0-alpha.2-linux-x86_64.tar.gz
+version=0.2.0-alpha.2
+commit=30bebb54e0ae188b77b3abebb7b5731e68eff901
+target=x86_64-unknown-linux-gnu
+rustc 1.98.1 (48a229cea 2026-09-01)
+binary: rustc
+commit-hash: 48a229ceaefd4985c50990b14116b6d856af0985
+commit-date: 2026-09-01
+host: x86_64-unknown-linux-gnu
+release: 1.98.1
+LLVM version: 22.1.8
+
+PASS 187 dependency notice sets, bilingual docs, source comparison
+ELF SHA256 45d6ad3412466174c9f55e57b5e7aed40246343db3bf9b0403399c306a09212e
+rustfs-fuse 0.2.0-alpha.2
+[writes]
+Linux 7.0.0-1020-azure x86_64
+amd64 sha256:a0b1b220ce65adf5d55400b551ce596a5fec85abd1c830e71d976cbdb16f569d
+sha256:731e5da6197ab36a70be97a3fc094e9b56958c2f6ec2c1386189c5817f28b249
+image=rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+proxy=nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+amd64 sha256:ae0cf0ebe5a424539bf9fb5e962b6171c496fcd848f6a9d36ed32ba10cba4bdc
+mc.bin version RELEASE.2025-08-13T08-35-41Z (commit-id=7394ce0dd2a80935aded936b09fa12cbb3cb8096)
+[faults]
+Linux 7.0.0-1018-aws x86_64
+amd64 sha256:a0b1b220ce65adf5d55400b551ce596a5fec85abd1c830e71d976cbdb16f569d
+sha256:731e5da6197ab36a70be97a3fc094e9b56958c2f6ec2c1386189c5817f28b249
+image=rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+proxy=nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+amd64 sha256:0798c0e13e5c19ee9253cc78a427f4d50a3c27049ee574d6564068db84b20acd
+mc.bin version RELEASE.2025-08-13T08-35-41Z (commit-id=7394ce0dd2a80935aded936b09fa12cbb3cb8096)
+[bench]
+Linux 7.0.0-1020-azure x86_64
+amd64 sha256:a0b1b220ce65adf5d55400b551ce596a5fec85abd1c830e71d976cbdb16f569d
+sha256:731e5da6197ab36a70be97a3fc094e9b56958c2f6ec2c1386189c5817f28b249
+image=rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+proxy=nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+amd64 sha256:1d5923571bbf49641b2acf137eedfe7857f7a2453000b535183f0398c3ae488e
+mc.bin version RELEASE.2025-08-13T08-35-41Z (commit-id=7394ce0dd2a80935aded936b09fa12cbb3cb8096)
+PASS W11 (52393160881, 1) 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 18 isolated runs
+52393160881 1 writes 1 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 107
+1 writes A rff-d02a926295cf3453
+1 writes N1 rff-f4e3fdcaf353bc8b
+contract Counter({200: 360, 412: 360})
+1 writes contract rff-01e942f551c10593
+1 writes proxy rff-1cd4fe1001321eb5
+52393160881 1 faults 1 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 97
+replay 0
+1 faults faults rff-6940b3f38955f6cf
+gate Counter({200: 360, 412: 360})
+1 faults gate rff-3fb184735100e983
+52393160881 1 bench 1 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 184
+1 bench A rff-d7e040aac580e6a3
+1 bench N1 rff-fcaad12f316d05c3
+1 bench proxy rff-ba8db7181801a255
+52393160881 1 writes 2 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 103
+2 writes A rff-91b4cdccddea6a32
+2 writes N1 rff-12a50128ae4c0861
+contract Counter({412: 360, 200: 360})
+2 writes contract rff-c2f59a2facd32585
+2 writes proxy rff-788ebf46341994f5
+52393160881 1 faults 2 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 94
+replay 0
+2 faults faults rff-972f1e11c1ef133c
+gate Counter({200: 360, 412: 360})
+2 faults gate rff-24d9c8fc00fab370
+52393160881 1 bench 2 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 181
+2 bench A rff-44387f2104ef709b
+2 bench N1 rff-60800969dd384254
+2 bench proxy rff-814c2fd4d0495d15
+PASS reject archive
+PASS reject provenance
+PASS reject mixed attempts
+PASS reject missing race
+PASS reject duplicate sample
+PASS reject cleanup
+| Pair / 节点对 | 200 + 412 | 200 + 409 | GET | HEAD |
+| --- | ---: | ---: | ---: | ---: |
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
+Verified N1 rff-f4e3fdcaf353bc8b: 35 PASS lines
+Verified A rff-d02a926295cf3453: 36 PASS lines
+Verified proxy rff-1cd4fe1001321eb5: 36 PASS lines
+| Pair / 节点对 | 200 + 412 | 200 + 409 | GET | HEAD |
+| --- | ---: | ---: | ---: | ---: |
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
+Verified N1 rff-12a50128ae4c0861: 35 PASS lines
+Verified A rff-91b4cdccddea6a32: 36 PASS lines
+Verified proxy rff-788ebf46341994f5: 36 PASS lines
+| Pair / 节点对 | 200 + 412 | 200 + 409 | GET | HEAD |
+| --- | ---: | ---: | ---: | ---: |
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
+| Case / 场景 | Runs | PUT attempted | Forwarded | Committed | errno | First GET max s | All GET max s |
+|---|---:|---:|---:|---:|---|---:|---:|
+| disconnect | 3 | 3 | 0 | 0 | 5 | 0.003 | 0.013 |
+| lost | 3 | 3 | 3 | 3 | 5 | 0.003 | 0.013 |
+| full | 3 | 0 | 0 | 0 | 28 | 0.003 | 0.012 |
+| revoke | 3 | 3 | 3 | 0 | 13 | 0.004 | 0.015 |
+| crash | 3 | 3 | 3 | 3 | 0 | 0.003 | 0.013 |
+| rename-before | 3 | 3 | 3 | 3 | 103 | 0.004 | 0.014 |
+| rename-race | 3 | 3 | 3 | 3 | 5 | 0.004 | 0.013 |
+| outage3 | 3 | 3 | 3 | 3 | 0 | 0.205 | 0.785 |
+| outage2 | 3 | 3 | 3 | 0 | 5 | 0.306 | 6.917 |
+| Pair / 节点对 | 200 + 412 | 200 + 409 | GET | HEAD |
+| --- | ---: | ---: | ---: | ---: |
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
+| Case / 场景 | Runs | PUT attempted | Forwarded | Committed | errno | First GET max s | All GET max s |
+|---|---:|---:|---:|---:|---|---:|---:|
+| disconnect | 3 | 3 | 0 | 0 | 5 | 0.004 | 0.013 |
+| lost | 3 | 3 | 3 | 3 | 5 | 0.003 | 0.013 |
+| full | 3 | 0 | 0 | 0 | 28 | 0.003 | 0.012 |
+| revoke | 3 | 3 | 3 | 0 | 13 | 0.004 | 0.014 |
+| crash | 3 | 3 | 3 | 3 | 0 | 0.003 | 0.013 |
+| rename-before | 3 | 3 | 3 | 3 | 103 | 0.003 | 0.013 |
+| rename-race | 3 | 3 | 3 | 3 | 5 | 0.004 | 0.014 |
+| outage3 | 3 | 3 | 3 | 3 | 0 | 0.205 | 0.768 |
+| outage2 | 3 | 3 | 3 | 0 | 5 | 0.306 | 6.899 |
+| Route | B | Open ms | p95 | Write ms | p95 | fsync ms | p95 | REQ | GET B | PUT B | HTTP B | Disk B | RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| N1 | 4096 | 2.9374 | 3.3542 | 0.7602 | 1.0035 | 7.6582 | 8.9412 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13656 |
+| N1 | 1048576 | 6.9067 | 8.2114 | 0.7778 | 1.0111 | 15.2982 | 16.7270 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 17968 |
+| N1 | 67108864 | 360.0646 | 377.2778 | 0.9074 | 1.5402 | 409.0899 | 420.6739 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67121152 | 83548 |
+| A | 4096 | 12.0205 | 12.9906 | 0.8287 | 0.9369 | 29.3044 | 33.6037 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13496 |
+| A | 1048576 | 19.9361 | 21.2247 | 0.7857 | 1.3167 | 42.2296 | 48.8261 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 17752 |
+| A | 67108864 | 812.3667 | 904.4689 | 0.8340 | 1.0398 | 479.6463 | 516.4043 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67117056 | 86892 |
+| proxy | 4096 | 12.3161 | 20.6349 | 0.8390 | 1.1024 | 33.2520 | 47.3616 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13528 |
+| proxy | 1048576 | 20.1916 | 22.6707 | 0.7782 | 0.8965 | 44.1795 | 50.3448 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 18560 |
+| proxy | 67108864 | 776.7585 | 809.5760 | 0.8103 | 2.1595 | 467.0018 | 478.1994 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67117056 | 84952 |
+| Route | B | Open ms | p95 | Write ms | p95 | fsync ms | p95 | REQ | GET B | PUT B | HTTP B | Disk B | RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| N1 | 4096 | 3.0826 | 3.4973 | 0.7359 | 2.2352 | 7.7817 | 10.7025 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13624 |
+| N1 | 1048576 | 7.2090 | 8.4077 | 0.7856 | 2.6990 | 15.5406 | 17.1783 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 17232 |
+| N1 | 67108864 | 360.3371 | 378.3790 | 0.8475 | 1.2068 | 411.3308 | 422.2944 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67117056 | 83768 |
+| A | 4096 | 12.5791 | 16.1596 | 0.7961 | 1.3864 | 29.3211 | 32.4691 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13764 |
+| A | 1048576 | 20.0929 | 22.2851 | 0.7536 | 0.8801 | 42.6348 | 48.0132 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 17828 |
+| A | 67108864 | 786.4227 | 820.1691 | 0.7839 | 0.9250 | 455.8978 | 469.6646 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67117056 | 84808 |
+| proxy | 4096 | 12.1580 | 19.8698 | 0.7587 | 1.1105 | 30.2468 | 48.7674 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13612 |
+| proxy | 1048576 | 20.0817 | 25.1570 | 0.7941 | 27.9239 | 47.5876 | 95.1194 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 18368 |
+| proxy | 67108864 | 778.4606 | 799.6695 | 0.7979 | 1.5534 | 465.9855 | 475.2237 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67117056 | 85116 |
+PASS W11 (52393160881, 1) 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 18 isolated runs
