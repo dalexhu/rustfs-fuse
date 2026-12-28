@@ -1,0 +1,27 @@
+D1 rff-4d1556cf32dc2797
+PASS writer=1 reads=5
+PASS writer=2 reads=5
+PASS writer=3 reads=5
+PASS writer=4 reads=5
+PASS writer=5 reads=5
+PASS writer=B reader=C mount=proxy
+PASS direct=4 proxy_backends=4
+PASS cleanup rff-4d1556cf32dc2797
+D1 rff-3727f1c1aad69365
+PASS writer=1 reads=5
+PASS writer=2 reads=5
+PASS writer=3 reads=5
+PASS writer=4 reads=5
+PASS writer=5 reads=5
+PASS writer=B reader=C mount=proxy
+PASS direct=4 proxy_backends=4
+PASS cleanup rff-3727f1c1aad69365
+D1 rff-e4f4852ab72232aa
+PASS writer=1 reads=5
+PASS writer=2 reads=5
+PASS writer=3 reads=5
+PASS writer=4 reads=5
+PASS writer=5 reads=5
+PASS writer=B reader=C mount=proxy
+PASS direct=4 proxy_backends=4
+PASS cleanup rff-e4f4852ab72232aa

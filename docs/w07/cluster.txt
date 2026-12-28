@@ -1,0 +1,162 @@
+D1 rff-4867cf336cd13c85
+{
+  "backend": {
+    "backendType": "Erasure",
+    "onlineDisks": 16,
+    "offlineDisks": 0,
+    "standardSCParity": 4,
+    "rrSCParity": 1,
+    "totalSets": [
+      1
+    ],
+    "totalDrivesPerSet": [
+      16
+    ]
+  },
+  "servers": [
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node2:9000",
+      "drives": 4
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node3:9000",
+      "drives": 4
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node4:9000",
+      "drives": 4
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node1:9000",
+      "drives": 4
+    }
+  ]
+}
+PASS writer=1 reads=5
+PASS writer=2 reads=5
+PASS writer=3 reads=5
+PASS writer=4 reads=5
+PASS writer=5 reads=5
+PASS writer=B reader=C mount=proxy
+9101 172.18.0.2:9000
+9102 172.18.0.3:9000
+9103 172.18.0.4:9000
+9104 172.18.0.5:9000
+PASS direct=4 proxy_backends=4
+PASS cleanup rff-4867cf336cd13c85
+D1 rff-3721cca1ffc73abe
+{
+  "backend": {
+    "backendType": "Erasure",
+    "onlineDisks": 16,
+    "offlineDisks": 0,
+    "standardSCParity": 4,
+    "rrSCParity": 1,
+    "totalSets": [
+      1
+    ],
+    "totalDrivesPerSet": [
+      16
+    ]
+  },
+  "servers": [
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node2:9000",
+      "drives": 4
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node3:9000",
+      "drives": 4
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node4:9000",
+      "drives": 4
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node1:9000",
+      "drives": 4
+    }
+  ]
+}
+PASS writer=1 reads=5
+PASS writer=2 reads=5
+PASS writer=3 reads=5
+PASS writer=4 reads=5
+PASS writer=5 reads=5
+PASS writer=B reader=C mount=proxy
+9101 172.18.0.2:9000
+9102 172.18.0.3:9000
+9103 172.18.0.4:9000
+9104 172.18.0.5:9000
+PASS direct=4 proxy_backends=4
+PASS cleanup rff-3721cca1ffc73abe
+D1 rff-d0eebef4c76c6067
+{
+  "backend": {
+    "backendType": "Erasure",
+    "onlineDisks": 4,
+    "offlineDisks": 0,
+    "standardSCParity": 2,
+    "rrSCParity": 1,
+    "totalSets": [
+      1
+    ],
+    "totalDrivesPerSet": [
+      4
+    ]
+  },
+  "servers": [
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node2:9000",
+      "drives": 1
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node3:9000",
+      "drives": 1
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node4:9000",
+      "drives": 1
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node1:9000",
+      "drives": 1
+    }
+  ]
+}
+PASS writer=1 reads=5
+PASS writer=2 reads=5
+PASS writer=3 reads=5
+PASS writer=4 reads=5
+PASS writer=5 reads=5
+PASS writer=B reader=C mount=proxy
+9101 172.18.0.2:9000
+9102 172.18.0.3:9000
+9103 172.18.0.4:9000
+9104 172.18.0.5:9000
+PASS direct=4 proxy_backends=4
+PASS cleanup rff-d0eebef4c76c6067

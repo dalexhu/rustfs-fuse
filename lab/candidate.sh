@@ -8,7 +8,16 @@ bin=/tmp/rustfs-fuse-v$version-linux-x86_64/rustfs-fuse
 test "$("$bin" --version)" = "rustfs-fuse $version"
 root=$(mktemp -d)
 download=$(mktemp)
-"$bin" mount "$BUCKET" "$root" --endpoint http://127.0.0.1:9000 --allow-http --read-only &
+case ${RFF_LAYOUT-single}:${RFF_MOUNT-} in
+  single:) port=9000 ;;
+  D1:A) port=9101 ;;
+  D1:B) port=9102 ;;
+  D1:C) port=9103 ;;
+  D1:D) port=9104 ;;
+  D1:proxy|D1:) port=9105 ;;
+  *) exit 2 ;;
+esac
+"$bin" mount "$BUCKET" "$root" --endpoint "http://127.0.0.1:$port" --allow-http --read-only &
 pid=$!
 trap 'if mountpoint -q "$root"; then fusermount3 -u "$root"; fi; rm -f "$download"' EXIT
 for i in $(seq 1 150); do

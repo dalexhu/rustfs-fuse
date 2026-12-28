@@ -8,6 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 
+from lab_routes import endpoint
 from write_contract import bucket, put, read
 
 assert os.getuid() != 0
@@ -29,7 +30,7 @@ def session(mount, stage, dirty=False):
     trace = stage.parent / "trace"
     with trace.open("w") as output:
         proc = subprocess.Popen(["/client", "mount", bucket, mount, "--endpoint",
-                             "http://127.0.0.1:9000", "--allow-http", "--experimental-read-write",
+                             endpoint("MOUNT"), "--allow-http", "--experimental-read-write",
                              "--staging-dir", stage, "--staging-mib", "3"], env=env, stderr=output)
     try:
         for _ in range(200):

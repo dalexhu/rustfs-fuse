@@ -13,6 +13,7 @@ import multiprocessing
 import signal
 import time
 
+from lab_routes import port
 from write_contract import bucket, put, read
 
 assert os.getuid() != 0
@@ -36,7 +37,7 @@ class Proxy(BaseHTTPRequestHandler):
             return
         if fault == ("disconnect", self.command):
             return
-        conn = http.client.HTTPConnection("127.0.0.1", 9000, timeout=15)
+        conn = http.client.HTTPConnection("127.0.0.1", port("MOUNT"), timeout=15)
         try:
             conn.request(self.command, self.path, data or None, dict(self.headers, Connection="close"))
             res = conn.getresponse()

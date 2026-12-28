@@ -1,0 +1,15 @@
+PASS 0.2.0-alpha.1 mount empty, reject writes, unmount
+PASS 0.1.0 mount d944774554d35e08da66ac64a4532c6c92bf1260bc6e6e428258549492495a0c, reject writes, unmount
+PASS 0.2.0-alpha.1 mount d944774554d35e08da66ac64a4532c6c92bf1260bc6e6e428258549492495a0c, reject writes, unmount
+PASS Vim backupcopy yes
+PASS Vim backupcopy no
+PASS sed -i and old descriptor
+PASS writer exclusion, local visibility, hole, sync, dup, limits
+PASS truncate, create, empty, unlink, cp, range boundary
+PASS 128 random writes and four byte-for-byte checkpoint reads
+PASS remount
+PASS partial edit never committed after quota failure
+PASS stale overwrite, delete, rename and conditional create
+PASS retained staged conflicts, nonzero shutdown
+PASS 0.1.0 mount d944774554d35e08da66ac64a4532c6c92bf1260bc6e6e428258549492495a0c, reject writes, unmount
+PASS 0.1.0 mount 21eb1e61a8543137f4bb79e53e6110d97cf37478d0306323dde0a0cc7af40233, reject writes, unmount

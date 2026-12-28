@@ -7,14 +7,22 @@ from threading import Barrier
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from lab_routes import endpoint
 
 bucket = os.environ["BUCKET"]
 assert bucket.startswith("rff-")
-client = boto3.client(
-    "s3", endpoint_url="http://127.0.0.1:9000", region_name="us-east-1",
-    aws_access_key_id=os.environ["READER"], aws_secret_access_key=os.environ["READER_SECRET"],
-    config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 0}),
-)
+
+
+def connect(role):
+    return boto3.client(
+        "s3", endpoint_url=endpoint(role), region_name="us-east-1",
+        aws_access_key_id=os.environ["READER"], aws_secret_access_key=os.environ["READER_SECRET"],
+        config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 0}),
+    )
+
+
+client = connect("WRITER")
+reader = connect("READ") if endpoint("READ") != endpoint("WRITER") else client
 
 
 def status(op, **args):
@@ -31,7 +39,7 @@ def put(key, data, **kw):
 
 def read(key):
     try:
-        r = client.get_object(Bucket=bucket, Key=key)
+        r = reader.get_object(Bucket=bucket, Key=key)
     except ClientError as err:
         if err.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
             return None
@@ -40,7 +48,7 @@ def read(key):
 
 
 def version(key):
-    return client.head_object(Bucket=bucket, Key=key)["ETag"]
+    return reader.head_object(Bucket=bucket, Key=key)["ETag"]
 
 
 def multipart(key, data, *, barrier=None, **condition):
