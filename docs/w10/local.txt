@@ -1,0 +1,47 @@
+| Pair / 节点对 | 200 + 412 | 200 + 409 | GET | HEAD |
+| --- | ---: | ---: | ---: | ---: |
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
+CONTROL revoke
+CONTROL grant
+CONTROL revoke
+CONTROL grant
+CONTROL revoke
+CONTROL grant
+CONTROL down3
+Witness 3 200
+CONTROL up3
+CONTROL down2
+Witness 2 503
+CONTROL up2
+CONTROL down3
+Witness 3 200
+CONTROL up3
+CONTROL down2
+Witness 2 503
+CONTROL up2
+CONTROL down3
+Witness 3 200
+CONTROL up3
+CONTROL down2
+Witness 2 503
+CONTROL up2
+PASS all prior outage keys rechecked after every rejoin
+PASS successful PUT backends 1
+PASS A complete, no remaining mounts
+PASS cleanup rff-d0a7d053faaf466b
+| Case / 场景 | Runs | PUT attempted | Forwarded | Committed | errno | First GET max s | All GET max s |
+|---|---:|---:|---:|---:|---|---:|---:|
+| disconnect | 3 | 3 | 0 | 0 | 5 | 0.005 | 0.012 |
+| lost | 3 | 3 | 3 | 3 | 5 | 0.004 | 0.012 |
+| full | 3 | 0 | 0 | 0 | 28 | 0.004 | 0.011 |
+| revoke | 3 | 3 | 3 | 0 | 13 | 0.004 | 0.012 |
+| crash | 3 | 3 | 3 | 3 | 0 | 0.004 | 0.013 |
+| rename-before | 3 | 3 | 3 | 3 | 103 | 0.004 | 0.016 |
+| rename-race | 3 | 3 | 3 | 3 | 5 | 0.004 | 0.014 |
+| outage3 | 3 | 3 | 3 | 3 | 0 | 0.208 | 0.656 |
+| outage2 | 3 | 3 | 3 | 0 | 5 | 0.206 | 6.953 |

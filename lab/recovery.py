@@ -28,6 +28,8 @@ class Proxy(BaseHTTPRequestHandler):
     def forward(self):
         data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         fault = state.fault
+        if self.command == "PUT":
+            state.attempted += 1
         if self.command in ("PUT", "DELETE"):
             state.mutations += 1
         if fault == ("race", self.command):
@@ -37,11 +39,17 @@ class Proxy(BaseHTTPRequestHandler):
             return
         if fault == ("disconnect", self.command):
             return
-        conn = http.client.HTTPConnection("127.0.0.1", port("MOUNT"), timeout=15)
+        if self.command == "PUT":
+            state.forwarded += 1
+        conn = http.client.HTTPConnection("127.0.0.1", state.backend, timeout=15)
         try:
             conn.request(self.command, self.path, data or None, dict(self.headers, Connection="close"))
             res = conn.getresponse()
             body = res.read()
+            if self.command == "PUT" and 200 <= res.status < 300:
+                state.committed += 1
+                if fault == ("lost", "PUT"):
+                    return
             if fault == ("after", self.command):
                 assert 200 <= res.status < 300
                 os.kill(state.pid, signal.SIGKILL)
@@ -70,6 +78,8 @@ manager = ctx.Manager()
 state = manager.Namespace()
 state.fault = None
 state.mutations = 0
+state.backend = port("MOUNT")
+state.attempted = state.forwarded = state.committed = 0
 proxy = ctx.Process(target=server.serve_forever, daemon=True)
 proxy.start()
 endpoint = f"http://127.0.0.1:{server.server_port}"
@@ -106,6 +116,7 @@ def session(root, clean=False):
         state.fault = None
         subprocess.run(["fusermount3", "-uz", mount], check=True)
         code = proc.wait(timeout=10)
+        state.exit_code = code
         assert (code == 0) == clean, code
 
 
@@ -133,6 +144,7 @@ def attempt(action, code=None):
     except OSError as e:
         if code is not None:
             assert e.errno == code, e
+        return e.errno
     else:
         raise AssertionError("operation unexpectedly succeeded")
 
@@ -292,9 +304,16 @@ def run():
         print("PASS actual tmpfs ENOSPC")
 
 
-try:
-    run()
-finally:
+def shutdown():
     proxy.terminate()
     proxy.join()
     server.server_close()
+
+    manager.shutdown()
+
+
+if __name__ == "__main__":
+    try:
+        run()
+    finally:
+        shutdown()

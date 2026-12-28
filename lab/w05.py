@@ -57,13 +57,13 @@ def session(dirty=False, readonly=False):
             assert stage.exists() == dirty
 
 
-def bench():
+def bench(route=None):
     for size in [4096, 1 << 20, 64 << 20]:
         model = bytearray(size)
         assert put("bench", bytes(model)) == 200
         with session() as (mnt, stage, proc):
             audit()
-            for i in range(20):
+            for i in range(33 if route else 20):
                 peaks = [0]
                 stop = threading.Event()
 
@@ -99,7 +99,8 @@ def bench():
                 assert received == size and sent == [size], (received, sent, size)
                 assert read("bench") == model and peaks[0] >= size
                 status = Path(f"/proc/{proc.pid}/status").read_text()
-                print(json.dumps(dict(size=size, rep=i, open_ms=(opened-start)/1e6,
+                extra = dict(route=route, run=bucket, warmup=i < 3) if route else {}
+                print(json.dumps(dict(**extra, size=size, rep=i, open_ms=(opened-start)/1e6,
                                       write_ms=(written-opened)/1e6, sync_ms=(synced-written)/1e6,
                                       download=received, upload=sent[0], requests=len(rows),
                                       http_bytes=sum(int(r[4])+int(r[5]) for r in rows),
@@ -197,6 +198,8 @@ elif sys.argv[1] in ("versioned", "suspended", "unknown"):
         rows = audit()
         assert rows and all(r[0] in ("GET", "HEAD") for r in rows)
         print("PASS", mode, "bucket refused before mutation")
+elif sys.argv[1] == "w10":
+    bench(os.environ["BENCH_ROUTE"])
 elif sys.argv[1] == "bench":
     bench()
 else:

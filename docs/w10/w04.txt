@@ -1,0 +1,17 @@
+PASS active lock and actual permission withdrawal
+PASS explicit restore under new name after remount
+PASS local editing base_present
+PASS before sending base_present
+PASS after sending bytes_match
+PASS disconnect sending base_present
+PASS timeout sending bytes_match
+PASS conflict conflict different
+PASS race conflict different
+PASS equal bytes do not prove PUT success
+PASS concurrent source change during rename cleanup
+PASS backup rename before source delete base_present
+PASS backup rename after source delete absent
+PASS lost delete response, original exported
+PASS crash after confirmed fsync and restart
+PASS concurrent prefix blocks publish
+PASS actual tmpfs ENOSPC

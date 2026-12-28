@@ -1,12 +1,18 @@
 name: Native validation
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        description: Validation suite
+        options: [baseline, bench, faults]
+        default: baseline
 permissions:
   contents: read
 jobs:
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
@@ -30,6 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Validate D1 routes and independent cleanup cycles
+        if: inputs.suite == 'baseline'
         run: |
           bash lab/cluster.sh memory
           bash lab/cluster.sh memory
@@ -44,4 +51,11 @@ jobs:
             gh release download "$tag" -R dalexhu/rustfs-fuse -p '*.tar.gz' -D dist/packages
           done
       - name: Gate native FUSE writes on cross-node S3 tests
+        if: inputs.suite == 'baseline'
         run: bash lab/validate_writes.sh
+      - name: Measure native writes
+        if: inputs.suite == 'bench'
+        run: bash lab/w10.sh bench
+      - name: Verify write recovery on retained volumes
+        if: inputs.suite == 'faults'
+        run: bash lab/w10.sh faults

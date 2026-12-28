@@ -10,12 +10,14 @@ case $route in
   proxy) target=9105; routes=(-e RFF_LAYOUT=D1 -e RFF_MOUNT=proxy) ;;
   *) exit 2 ;;
 esac
-echo "W09 $route $run"
+suite=${3:-W09}
+case $suite in W09|bench|faults) ;; *) exit 2 ;; esac
+echo "$suite $route $run"
 counts=$(docker volume create --label "$label")
 sed "s/127.0.0.1:9000/127.0.0.1:$target/" w05.conf > "$MC_CONFIG_DIR/count.conf"
 docker run -d --label "$label" --network "container:$gateway" -v "$counts:/counts" \
   -v "$MC_CONFIG_DIR/count.conf:/etc/nginx/nginx.conf:ro" "$proxy" >/dev/null
-worker=$(docker run -d --platform linux/amd64 --label "$label" --device /dev/fuse --cap-add SYS_ADMIN \
+worker=$(docker run -d --platform linux/amd64 --label "$label" --tmpfs /scratch:size=2m,mode=1777 --device /dev/fuse --cap-add SYS_ADMIN \
   --security-opt apparmor=unconfined --network "container:$gateway" \
   -v "$counts:/counts:ro" -v "$PWD:/lab:ro" -v "$pkg:/pkg:ro" \
   -e RFF_VERIFY_ALL=1 -e BUCKET -e READER -e READER_SECRET "${routes[@]}" "${RFF_TEST_IMAGE:-local/rff-w89:dev}" sleep infinity)
@@ -40,8 +42,14 @@ grant() {
 grant list '"s3:ListBucket","s3:GetBucketLocation"' ''
 grant read '"s3:GetObject","s3:GetObjectTagging"' '/*'
 grant write '"s3:PutObject","s3:PutObjectTagging","s3:DeleteObject"' '/*'
-check w05 unknown
+if [[ $suite == W09 ]]; then check w05 unknown; fi
 grant version '"s3:GetBucketVersioning"' ''
+if [[ $suite == faults ]]; then
+  source ./w10_control.sh
+elif [[ $suite == bench ]]; then
+  docker exec -u tester -e RFF_VERIFY_ALL=0 -e BENCH_ROUTE="$route" "$worker" \
+    timeout 900 python3 -Bu /lab/w05.py w10
+else
 check w05 matrix
 check rust_editor matrix
 check rename_probe matrix
@@ -52,6 +60,7 @@ mc version enable "lab/$run" >/dev/null
 check w05 versioned
 mc version suspend "lab/$run" >/dev/null
 check w05 suspended
+fi
 docker exec -u tester "$worker" sh -ec '! grep -q " - fuse" /proc/self/mountinfo'
 if [[ $route != N1 ]]; then
   docker logs "$gateway" 2>&1 | awk -v port="$target" '

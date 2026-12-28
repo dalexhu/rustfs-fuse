@@ -1,0 +1,49 @@
+Model name:                              Intel(R) Xeon(R) 6975P-C
+runner=github-hosted arch=X64 vm=amazon
+daemon=x86_64 kernel=7.0.0-1018-aws
+amd64 sha256:a0b1b220ce65adf5d55400b551ce596a5fec85abd1c830e71d976cbdb16f569d
+sha256:731e5da6197ab36a70be97a3fc094e9b56958c2f6ec2c1386189c5817f28b249
+commit=5ba84ba868f425be229eef573f8341048e3e5c41
+version=0.2.0-alpha.1
+target=x86_64-unknown-linux-gnu
+lab=volumes rff-ed27b5afb8a31849
+"onlineDisks": 4,
+"standardSCParity": 2,
+faults A rff-ed27b5afb8a31849
+rustfs-fuse-v0.2.0-alpha.1-linux-x86_64.tar.gz: OK
+rustfs-fuse-v0.1.0-linux-x86_64.tar.gz: OK
+rustfs-fuse 0.2.0-alpha.1
+CONTROL revoke
+CONTROL grant
+CONTROL revoke
+CONTROL grant
+CONTROL revoke
+CONTROL grant
+CONTROL down3
+Witness 3 200
+CONTROL up3
+CONTROL down2
+Witness 2 503
+CONTROL up2
+CONTROL down3
+Witness 3 200
+CONTROL up3
+CONTROL down2
+Witness 2 503
+CONTROL up2
+CONTROL down3
+Witness 3 200
+CONTROL up3
+CONTROL down2
+Witness 2 503
+CONTROL up2
+PASS all prior outage keys rechecked after every rejoin
+PASS successful PUT backends 1
+PASS A complete, no remaining mounts
+PASS cleanup rff-ed27b5afb8a31849
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
