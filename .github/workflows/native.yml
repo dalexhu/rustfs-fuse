@@ -5,7 +5,7 @@ on:
       suite:
         type: choice
         description: Validation suite
-        options: [baseline, bench, faults, candidate, published]
+        options: [baseline, bench, faults, candidate, published, w15]
         default: baseline
       digest:
         description: Reviewed alpha.2 SHA256 (published only)
@@ -52,7 +52,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON((inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
+        lane: ${{ fromJSON(inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
+        route: ${{ fromJSON(inputs.suite == 'w15' && '["N1","A","proxy"]' || '["default"]') }}
+        group: ${{ fromJSON(inputs.suite == 'w15' && '["random","replace","spread","other"]' || '["default"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -87,7 +89,7 @@ jobs:
       - name: Prepare the W08 and W09 test image
         run: docker build --platform linux/amd64 -t local/rff-w89:dev - <lab/Dockerfile.validation
       - uses: actions/download-artifact@v4
-        if: matrix.lane != 'legacy'
+        if: inputs.suite == 'candidate' || inputs.suite == 'published'
         with:
           name: package
           path: dist/packages
@@ -97,9 +99,19 @@ jobs:
         run: |
           tags=(v0.1.0)
           if [[ "${{ matrix.lane }}" == legacy ]]; then tags+=(v0.2.0-alpha.1); fi
+          if [[ "${{ matrix.lane }}" == w15 ]]; then tags+=(v0.2.0-alpha.2); fi
           for tag in "${tags[@]}"; do
             gh release download "$tag" -R dalexhu/rustfs-fuse -p '*.tar.gz' -D dist/packages
           done
+      - name: Measure alpha.2 amplification
+        if: inputs.suite == 'w15'
+        run: bash lab/w15.sh "${{ matrix.route }}" "${{ matrix.group }}" full
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.suite == 'w15'
+        with:
+          name: ${{ matrix.route }}-${{ matrix.group }}
+          path: dist/w15/${{ matrix.route }}-${{ matrix.group }}/
+          if-no-files-found: error
       - name: Gate native FUSE writes on cross-node S3 tests
         if: inputs.suite == 'baseline'
         run: bash lab/validate_writes.sh
@@ -110,12 +122,12 @@ jobs:
         if: inputs.suite == 'faults'
         run: bash lab/w10.sh faults
       - name: Repeat native acceptance
-        if: matrix.lane != 'legacy'
+        if: inputs.suite == 'candidate' || inputs.suite == 'published'
         env:
           W11_SHA256: ${{ needs.package.outputs.digest }}
         run: bash lab/w11.sh "${{ matrix.lane }}"
       - uses: actions/upload-artifact@v4
-        if: matrix.lane != 'legacy'
+        if: inputs.suite == 'candidate' || inputs.suite == 'published'
         with:
           name: ${{ matrix.lane }}
           path: dist/${{ matrix.lane }}/
@@ -132,3 +144,24 @@ jobs:
         with:
           path: dist/review
       - run: python3 lab/check_w11.py dist/review "$GITHUB_SHA" "${{ needs.package.outputs.digest }}"
+  verify-w15:
+    needs: native
+    if: inputs.suite == 'w15'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist/w15
+      - name: Validate the complete W15 matrix
+        run: |
+          python3 -B lab/summarize_w15.py dist/w15 --run "$GITHUB_RUN_ID" --commit "$GITHUB_SHA" --pack dist/raw.jsonl.gz >dist/summary.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-w15
+          path: |
+            dist/raw.jsonl.gz
+            dist/summary.md
+          if-no-files-found: error

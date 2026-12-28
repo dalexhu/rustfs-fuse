@@ -11,10 +11,12 @@ case $route in
   *) exit 2 ;;
 esac
 suite=${3:-W09}
-case $suite in W09|bench|faults) ;; *) exit 2 ;; esac
+case $suite in W09|bench|faults|w15) ;; *) exit 2 ;; esac
 echo "$suite $route $run"
 counts=$(docker volume create --label "$label")
-sed "s/127.0.0.1:9000/127.0.0.1:$target/" w05.conf > "$MC_CONFIG_DIR/count.conf"
+config=w05.conf
+if [[ $suite == w15 ]]; then config=w15.conf; fi
+sed "s/127.0.0.1:9000/127.0.0.1:$target/" "$config" > "$MC_CONFIG_DIR/count.conf"
 docker run -d --label "$label" --network "container:$gateway" -v "$counts:/counts" \
   -v "$MC_CONFIG_DIR/count.conf:/etc/nginx/nginx.conf:ro" "$proxy" >/dev/null
 worker=$(docker run -d --platform linux/amd64 --label "$label" --tmpfs /scratch:size=2m,mode=1777 --device /dev/fuse --cap-add SYS_ADMIN \
@@ -53,6 +55,31 @@ if [[ $suite == W09 ]]; then check w05 unknown; fi
 grant version '"s3:GetBucketVersioning"' ''
 if [[ $suite == faults ]]; then
   source ./w10_control.sh
+elif [[ $suite == w15 ]]; then
+  [[ $version == 0.2.0-alpha.2 ]]
+  # Include setup and verification in coarse node counters, separate from nginx.
+  counters() {
+    local id node=0
+    for id in "${servers[@]}"; do
+      node=$((node+1))
+      docker exec "$id" sh -c 'cat /proc/net/dev; cat /sys/fs/cgroup/io.stat 2>/dev/null || true' |
+        awk -v phase="$1" -v node="$node" '
+          /:/ && $1 ~ /:$/ { rx+=$2; tx+=$10 }
+          /rbytes=/ { for(i=2;i<=NF;i++) {
+            split($i,a,"=")
+            if(a[1]=="rbytes") r+=a[2]
+            if(a[1]=="wbytes") w+=a[2]
+          }}
+          END { printf "NODE %s %d %.0f %.0f %s %s\n",phase,node,rx,tx,
+                        (r==""?"na":sprintf("%.0f",r)),(w==""?"na":sprintf("%.0f",w)) }'
+    done
+  }
+  servers=("$gateway")
+  if [[ $route != N1 ]]; then servers=("$run-1" "$run-2" "$run-3" "$run-4"); fi
+  counters before
+  docker exec -u tester -e RFF_VERIFY_ALL=0 -e BENCH_ROUTE="$route" -e W15_GROUP -e W15_ROUND -e W15_MODE \
+    "$worker" timeout 2100 python3 -Bu /lab/w15.py
+  counters after
 elif [[ $suite == bench ]]; then
   docker exec -u tester -e RFF_VERIFY_ALL=0 -e BENCH_ROUTE="$route" "$worker" \
     timeout 900 python3 -Bu /lab/w05.py w10

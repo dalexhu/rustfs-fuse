@@ -183,7 +183,9 @@ def matrix():
         print("PASS tag added after open blocks save and keeps draft")
 
 
-if sys.argv[1] == "matrix":
+if __name__ != "__main__":
+    pass
+elif sys.argv[1] == "matrix":
     matrix()
 elif sys.argv[1] in ("versioned", "suspended", "unknown"):
     mode = sys.argv[1]
