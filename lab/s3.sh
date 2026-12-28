@@ -192,10 +192,24 @@ POLICY
   reader stale
   exit 0
 fi
-if [[ ${1:-} == bench || ${1:-} == compare ]]; then
+if [[ ${1:-} == p05-read || ${1:-} == p05 || ${1:-} == bench || ${1:-} == compare ]]; then
   mode=run
   client=()
-  if [[ $1 == compare ]]; then
+  if [[ $1 == p05 || $1 == p05-read ]]; then
+    mode=$1
+    for variant in base p03 p04; do
+      test -x "${RFF_BIN_DIR:?absolute Linux release directory required}/$variant"
+      client+=(-v "$RFF_BIN_DIR/$variant:/client/$variant:ro")
+    done
+    if cmp -s "$RFF_BIN_DIR/base" "$RFF_BIN_DIR/p03" ||
+       cmp -s "$RFF_BIN_DIR/p03" "$RFF_BIN_DIR/p04" ||
+       cmp -s "$RFF_BIN_DIR/base" "$RFF_BIN_DIR/p04"; then
+      echo "P05 expects three distinct binaries" >&2
+      exit 1
+    fi
+    LC_ALL=C grep -aq RUSTFS_FUSE_LAB_COALESCE "$RFF_BIN_DIR/p03"
+    LC_ALL=C grep -aq RUSTFS_FUSE_LAB_LIST_TTL_MS "$RFF_BIN_DIR/p04"
+  elif [[ $1 == compare ]]; then
     mode=compare
     test -x "${RFF_BIN_DIR:?set RFF_BIN_DIR to the Linux release directory}/rustfs-fuse"
     client=(-v "$RFF_BIN_DIR/rustfs-fuse:/client/rustfs-fuse:ro")
@@ -208,7 +222,13 @@ if [[ ${1:-} == bench || ${1:-} == compare ]]; then
   docker run --rm --network "container:$server" -v "$PWD:/lab:ro" -e BUCKET -e RUSTFS_ACCESS_KEY -e RUSTFS_SECRET_KEY local/rff-m1:dev python3 /lab/seed.py > "$out/manifest.txt"
   echo seeded
   docker exec "$worker" python3 /lab/bench.py "$mode" > "$out/raw.jsonl" 2> "$out/edge.log"
-  python3 summarize.py "$out" > "$out/summary.md"
+  if [[ $mode == p05-read ]]; then
+    python3 summarize_p05.py "$out/raw.jsonl" --reads-only > "$out/summary.md"
+  elif [[ $mode == p05 ]]; then
+    python3 summarize_p05.py "$out/raw.jsonl" > "$out/summary.md"
+  else
+    python3 summarize.py "$out" > "$out/summary.md"
+  fi
   exit 0
 fi
 docker run --rm --network "container:$server" -v "$PWD:/lab:ro" -e READER -e READER_SECRET -e BUCKET -e RUSTFS_ACCESS_KEY -e RUSTFS_SECRET_KEY local/rff-m1:dev python3 /lab/s3.py

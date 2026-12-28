@@ -1,0 +1,6 @@
+Directory snapshot skipped=0 conflicts=1
+base edge ['a', 'a-1'] directory True child True
+Directory snapshot skipped=0 conflicts=1
+p03 edge ['a', 'a-1'] directory True child True
+Directory snapshot skipped=0 conflicts=1
+p04 edge ['a', 'a-1'] directory True child True

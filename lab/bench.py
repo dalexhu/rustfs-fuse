@@ -1,4 +1,4 @@
-"""Read-only T05/T20 runner, inside the isolated reader container."""
+"""Read-only T05/T20/P05 runner, inside the isolated reader container."""
 
 import concurrent.futures as cf
 import contextlib
@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from threading import Barrier
 from pathlib import Path
 
 import boto3
@@ -52,8 +53,13 @@ def mounted(tool):
         creds.write_text(
             os.environ["READER"] + ":" + os.environ["READER_SECRET"] + "\n"
         )
-        if tool == "rustfs-fuse":
-            cmd = ["/client/rustfs-fuse", "mount", bucket, str(root),
+        client_env = env.copy()
+        if tool in ("rustfs-fuse", "base", "p03", "p04"):
+            if tool == "p03":
+                client_env["RUSTFS_FUSE_LAB_COALESCE"] = "1"
+            if tool == "p04":
+                client_env["RUSTFS_FUSE_LAB_LIST_TTL_MS"] = "3000"
+            cmd = [f"/client/{tool}", "mount", bucket, str(root),
                    "--endpoint", endpoint, "--allow-http", "--read-only"]
         elif tool.startswith("s3fs"):
             opt = f"ro,url={endpoint},use_path_request_style,passwd_file={creds}"
@@ -79,7 +85,7 @@ def mounted(tool):
             ]
             if tool == "rclone-zero":
                 cmd += ["--dir-cache-time", "0s", "--vfs-cache-mode", "off"]
-        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL)
+        proc = subprocess.Popen(cmd, env=client_env, stdout=subprocess.DEVNULL)
         try:
             for _ in range(300):
                 if os.path.ismount(root):
@@ -106,7 +112,7 @@ def stats():
     return counts
 
 
-def meta(root, n, limit=10001):
+def meta(root, n, window=5):
     t = clock()
     with os.scandir(root / "small") as it:
         first = next(it).name
@@ -118,8 +124,8 @@ def meta(root, n, limit=10001):
 
     def check(i):
         done = 0
-        for key in keys[i:limit:n]:
-            if clock() - t >= 5:
+        for key in keys[i::n]:
+            if window is not None and clock() - t >= window:
                 break
             assert (root / "small" / key).stat().st_size == 4096
             done += 1
@@ -182,18 +188,38 @@ def measure(root, n, random_io):
     return result
 
 
+def same_key(root):
+    gate = Barrier(8, timeout=10)
+    path = root / "small" / "00000"
+
+    def reader(_):
+        for _ in range(32):
+            gate.wait()
+            assert path.stat().st_size == 4096
+
+    with cf.ThreadPoolExecutor(8) as pool:
+        list(pool.map(reader, range(8)))
+    time.sleep(.1)
+    return stats()
+
+
 def run():
     tools = ["s3fs", "rclone", "direct", "s3fs-v2", "rclone-zero"]
     if sys.argv[1] == "compare":
         tools.insert(0, "rustfs-fuse")
+    reads_only = sys.argv[1] == "p05-read"
+    patch = sys.argv[1] == "p05" or reads_only
+    if patch:
+        tools = ["base", "p03", "p04"]
     for rep in range(5):
         for n in [1, 8] if rep % 2 == 0 else [8, 1]:
-            for tool in tools[rep:] + tools[:rep]:
+            shift = rep % len(tools)
+            for tool in tools[shift:] + tools[:shift]:
                 with mounted(tool) as (root, pid):
                     for cycle in ("first", "repeat"):
                         result = dict(rep=rep, n=n, tool=tool, cycle=cycle)
                         stats()
-                        if root:
+                        if root and not reads_only:
                             result.update(meta(root, n))
                         result["seq"] = measure(root, n, False)
                         result["rand"] = measure(root, n, True)
@@ -207,9 +233,17 @@ def run():
                             ).split()[1]
                         )
                         print(json.dumps(result), flush=True)
+                    if patch and not reads_only:
+                        stats()
+                        full = meta(root, n, window=None)
+                        assert full["stat_completed"] == len(names)
+                        if n == 8:
+                            full["same_key"] = same_key(root)
+                        print(json.dumps(dict(full, rep=rep, n=n, tool=tool,
+                                              cycle="full")), flush=True)
                     if root and rep == 0 and n == 1:
                         path = root / "edge" / "a"
-                        if tool == "rustfs-fuse":
+                        if tool == "rustfs-fuse" or patch:
                             assert path.is_dir() and (path / "b").is_file()
                         print(
                             tool,
@@ -224,5 +258,5 @@ def run():
                         )
 
 
-if __name__ == "__main__" and sys.argv[1] in ("run", "compare"):
+if __name__ == "__main__" and sys.argv[1] in ("run", "compare", "p05", "p05-read"):
     run()
