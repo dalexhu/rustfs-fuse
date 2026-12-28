@@ -49,6 +49,12 @@ with tempfile.TemporaryDirectory() as tmp:
     files.update({"rustfs-fuse": binary, "BUILDINFO": root / "BUILDINFO"})
     for doc in ("docs/w05/README.md", "docs/w05/summary.md", "docs/w05/raw.jsonl", "docs/w04/README.md", "docs/w02-w03/README.md"):
         files[doc] = Path(doc)
+    for directory in range(6, 12):
+        for doc in Path(f"docs/w{directory:02}").iterdir():
+            if doc.is_file():
+                files[str(doc)] = doc
+    for doc in Path("docs").glob("v0.2.0-alpha.*.md"):
+        files[str(doc)] = doc
     inventory = []
     for pkg in metadata["packages"]:
         key = f"{pkg['name']} v{pkg['version']}"

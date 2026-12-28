@@ -21,15 +21,22 @@ worker=$(docker run -d --platform linux/amd64 --label "$label" --tmpfs /scratch:
   --security-opt apparmor=unconfined --network "container:$gateway" \
   -v "$counts:/counts:ro" -v "$PWD:/lab:ro" -v "$pkg:/pkg:ro" \
   -e RFF_VERIFY_ALL=1 -e BUCKET -e READER -e READER_SECRET "${routes[@]}" "${RFF_TEST_IMAGE:-local/rff-w89:dev}" sleep infinity)
-docker exec -u 0 "$worker" sh -ec '
+version=0.2.0-alpha.1
+digest=755fbe1d3a20b6d642b8e5cf430746cdfd8f21b16973ff51e62bba3dfab7b666
+if [[ -n ${W11_SHA256:-} ]]; then
+  [[ $W11_SHA256 =~ ^[0-9a-f]{64}$ ]]
+  version=0.2.0-alpha.2
+  digest=$W11_SHA256
+fi
+docker exec -u 0 -e version="$version" -e digest="$digest" "$worker" sh -ec '
   cd /pkg
-  echo "755fbe1d3a20b6d642b8e5cf430746cdfd8f21b16973ff51e62bba3dfab7b666  rustfs-fuse-v0.2.0-alpha.1-linux-x86_64.tar.gz" | sha256sum -c -
+  echo "$digest  rustfs-fuse-v$version-linux-x86_64.tar.gz" | sha256sum -c -
   echo "2a2fb56e89b86492dead3998215004018066c84d12bb48d6666fdd3aa2f4c02c  rustfs-fuse-v0.1.0-linux-x86_64.tar.gz" | sha256sum -c -
-  for v in 0.1.0 0.2.0-alpha.1; do
+  for v in 0.1.0 "$version"; do
     tar -xzf rustfs-fuse-v$v-linux-x86_64.tar.gz -C /tmp
   done
-  ln -s /tmp/rustfs-fuse-v0.2.0-alpha.1-linux-x86_64/rustfs-fuse /client
-  /client --version
+  ln -s "/tmp/rustfs-fuse-v$version-linux-x86_64/rustfs-fuse" /client
+  /client --version | grep -Fx "rustfs-fuse $version"
 '
 check() {
   docker exec -u tester "$worker" timeout 360 python3 -Bu "/lab/$1.py" "$2"

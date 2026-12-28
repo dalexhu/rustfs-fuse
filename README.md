@@ -6,6 +6,14 @@ An independent Rust project to mount an existing RustFS bucket as a local direct
 
 The first release targets read-only Linux mounts. An object called `reports/2026/data.csv` should appear at `<mountpoint>/reports/2026/data.csv`. Existing S3 clients keep using the same objects. The client needs no server changes or external metadata database.
 
+## v0.2.0-alpha.2 · Linux x86_64
+
+[Testing and rollback](docs/w11/README.md) · [测试与回退](docs/w11/README.zh-CN.md)
+
+This candidate extends validation to four RustFS processes on one host. Writes still require explicit opt-in. Use a disposable unversioned bucket. Multi-host deployments remain unverified.
+
+本候选版增加单机四进程 RustFS 验证。读写仍须显式开启，仅使用未启用版本控制的临时桶。跨主机部署尚未验证。
+
 ## v0.2.0-alpha.1 prerelease · experimental editor saves
 
 [Compatibility, measurements, upgrade and rollback (中文)](docs/w05/README.md) · [Recovery](docs/w04/README.md)

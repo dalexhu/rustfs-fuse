@@ -5,12 +5,54 @@ on:
       suite:
         type: choice
         description: Validation suite
-        options: [baseline, bench, faults]
+        options: [baseline, bench, faults, candidate, published]
         default: baseline
+      digest:
+        description: Reviewed alpha.2 SHA256 (published only)
+        type: string
 permissions:
   contents: read
 jobs:
+  package:
+    runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.pin.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the candidate once
+        if: inputs.suite == 'candidate'
+        run: |
+          test -z "$(git status --porcelain)"
+          bash lab/package.sh "$GITHUB_SHA"
+      - name: Fetch the published package at the reviewed tag
+        if: inputs.suite == 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.digest }}
+        run: |
+          [[ $GITHUB_REF == refs/tags/v0.2.0-alpha.2 && $EXPECTED =~ ^[0-9a-f]{64}$ ]]
+          gh release download v0.2.0-alpha.2 -p '*.tar.gz' -p SHA256SUMS -D dist/v0.2.0-alpha.2
+          cd dist/v0.2.0-alpha.2
+          echo "$EXPECTED  rustfs-fuse-v0.2.0-alpha.2-linux-x86_64.tar.gz" | sha256sum -c -
+      - id: pin
+        if: inputs.suite == 'candidate' || inputs.suite == 'published'
+        run: |
+          cd dist/v0.2.0-alpha.2
+          echo "digest=$(sha256sum rustfs-fuse-*.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: inputs.suite == 'candidate' || inputs.suite == 'published'
+        with:
+          name: package
+          path: dist/v0.2.0-alpha.2/
+          if-no-files-found: error
   native:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON((inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -33,6 +75,7 @@ jobs:
           ./mc --version
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: bash lab/native.sh
+        if: matrix.lane == 'legacy'
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Validate D1 routes and independent cleanup cycles
@@ -43,11 +86,18 @@ jobs:
           bash lab/cluster.sh volumes
       - name: Prepare the W08 and W09 test image
         run: docker build --platform linux/amd64 -t local/rff-w89:dev - <lab/Dockerfile.validation
-      - name: Download both published archives
+      - uses: actions/download-artifact@v4
+        if: matrix.lane != 'legacy'
+        with:
+          name: package
+          path: dist/packages
+      - name: Download reference archives
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for tag in v0.2.0-alpha.1 v0.1.0; do
+          tags=(v0.1.0)
+          if [[ "${{ matrix.lane }}" == legacy ]]; then tags+=(v0.2.0-alpha.1); fi
+          for tag in "${tags[@]}"; do
             gh release download "$tag" -R dalexhu/rustfs-fuse -p '*.tar.gz' -D dist/packages
           done
       - name: Gate native FUSE writes on cross-node S3 tests
@@ -59,3 +109,26 @@ jobs:
       - name: Verify write recovery on retained volumes
         if: inputs.suite == 'faults'
         run: bash lab/w10.sh faults
+      - name: Repeat native acceptance
+        if: matrix.lane != 'legacy'
+        env:
+          W11_SHA256: ${{ needs.package.outputs.digest }}
+        run: bash lab/w11.sh "${{ matrix.lane }}"
+      - uses: actions/upload-artifact@v4
+        if: matrix.lane != 'legacy'
+        with:
+          name: ${{ matrix.lane }}
+          path: dist/${{ matrix.lane }}/
+          if-no-files-found: error
+  review:
+    needs: [package, native]
+    if: inputs.suite == 'candidate' || inputs.suite == 'published'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist/review
+      - run: python3 lab/check_w11.py dist/review "$GITHUB_SHA" "${{ needs.package.outputs.digest }}"

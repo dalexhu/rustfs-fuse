@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0-alpha.2
+
+- Add native Linux x86_64 validation for conditional writes, editor saves, failure recovery, rollback and write amplification on isolated RustFS 1.1.0. [Scope](docs/w11/README.md)
+- 增加原生 Linux x86_64 隔离环境验证，覆盖 RustFS 1.1.0 条件写、编辑器保存、故障恢复、回退和写放大。[范围](docs/w11/README.zh-CN.md)
+
 ## [0.2.0-alpha.1](https://github.com/dalexhu/rustfs-fuse/releases/tag/v0.2.0-alpha.1) (2026-12-28, prerelease)
 
 - Add opt-in Linux editor saves, offset writes, truncation and conditional same-directory replacement for small plain objects.

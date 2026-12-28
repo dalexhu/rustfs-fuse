@@ -23,6 +23,7 @@ docker image inspect "$image" --format '{{.Architecture}} {{.Id}}'
 test "$(docker image inspect "$image" --format '{{.Architecture}}')" = amd64
 docker manifest inspect "$image" | jq -er '.manifests[] | select(.platform.architecture=="amd64") | .digest'
 
+if [[ ${1:-} == --host-only ]]; then exit 0; fi
 tag=${1:-v0.2.0-alpha.1}
 sha=${2:-5ba84ba868f425be229eef573f8341048e3e5c41}
 [[ $tag =~ ^v[0-9.]+-alpha\.[0-9]+$ && $sha =~ ^[a-f0-9]{40}$ ]]
