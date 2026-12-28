@@ -1,5 +1,6 @@
 //! Linux read-only FUSE adapter. Each handle initializes its own snapshot at most once.
 use crate::{
+    coalesce::Metadata,
     directory::{Budget, DirectoryError, Snapshot},
     executor::{Executor, Failure},
     file::{Files as OpenFiles, OpenError},
@@ -27,6 +28,7 @@ use tokio::{
 
 struct Files {
     store: S3Store,
+    metadata: Metadata<S3Store>,
     executor: Arc<Executor>,
     nodes: Arc<Inodes>,
     dirs: Handles<OnceCell<Snapshot>>,
@@ -113,7 +115,7 @@ impl Filesystem for Files {
         let nodes = self.nodes.clone();
         let owner = self.owner;
         let name = name.as_bytes().to_vec();
-        let store = self.store.clone();
+        let store = self.metadata.clone();
         let dir = parent.clone();
         self.executor.submit(
             Instant::now() + Duration::from_secs(10),
@@ -154,7 +156,7 @@ impl Filesystem for Files {
             return reply.attr(&Duration::ZERO, &attr(ino, &node.entry, owner));
         }
         crate::lab_event("getattr_file");
-        let store = self.store.clone();
+        let store = self.metadata.clone();
         let key = node.entry.key().to_owned();
         self.executor.submit(
             Instant::now() + Duration::from_secs(10),
@@ -357,7 +359,9 @@ pub async fn serve(
     read_only: bool,
 ) -> std::io::Result<()> {
     let executor = Arc::new(executor);
+    let enabled = std::env::var_os("RUSTFS_FUSE_LAB_COALESCE").as_deref() == Some("1".as_ref());
     let fs = Files {
+        metadata: Metadata::new(store.clone(), enabled),
         store,
         executor: executor.clone(),
         nodes: Arc::new(Inodes::new(100_000)),

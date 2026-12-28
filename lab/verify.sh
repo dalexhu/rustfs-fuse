@@ -17,7 +17,7 @@ mkdir "$RFF_BIN_DIR"
   stage=fuse
   bash lab/fuse.sh
   echo "PASS $stage"
-  for stage in sdk directory metadata read faults; do
+  for stage in sdk directory metadata coalesce read faults; do
     bash lab/s3.sh "$stage"
     echo "PASS $stage"
   done

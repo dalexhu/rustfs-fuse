@@ -23,6 +23,8 @@ mod tests {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+mod coalesce;
 pub mod directory;
 pub mod executor;
 pub mod file;

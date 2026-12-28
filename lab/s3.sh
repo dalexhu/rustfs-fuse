@@ -74,7 +74,7 @@ if [[ ${1:-} == candidate ]]; then
   smoke_package "$(openssl dgst -sha256 "$MC_CONFIG_DIR/blob" | awk '{print $NF}')"
   exit 0
 fi
-if [[ ${1:-} == sdk || ${1:-} == metadata || ${1:-} == directory || ${1:-} == read || ${1:-} == faults ]]; then
+if [[ ${1:-} =~ ^(sdk|directory|metadata|coalesce|read|faults)$ ]]; then
   volume=$(docker volume create)
   if [[ -n ${RFF_BIN_DIR:-} ]]; then
     docker run --rm -v "$RFF_BIN_DIR/rustfs-fuse:/client:ro" -v "$RFF_BIN_DIR/sdk_probe:/probe:ro" \
@@ -90,11 +90,11 @@ if [[ ${1:-} == sdk || ${1:-} == metadata || ${1:-} == directory || ${1:-} == re
       cp target/debug/rustfs-fuse target/debug/examples/sdk_probe /fixtures/
     '
   fi
-  if [[ $1 == directory || $1 == metadata ]]; then
+  if [[ $1 == directory || $1 == metadata || $1 == coalesce ]]; then
     docker run --rm --network "container:$server" -v "$PWD:/lab:ro" \
       -e BUCKET -e RUSTFS_ACCESS_KEY -e RUSTFS_SECRET_KEY local/rff-m1:dev \
       python3 /lab/seed.py directory >/dev/null
-    if [[ $1 == metadata ]]; then
+    if [[ $1 == metadata || $1 == coalesce ]]; then
       cat > "$MC_CONFIG_DIR/list.json" <<POLICY
 {"Version":"2012-10-17","Statement":[
   {"Effect":"Allow","Action":[$bucket_actions],"Resource":["arn:aws:s3:::$run"]}
@@ -107,9 +107,9 @@ POLICY
       worker=$(docker run -d --device /dev/fuse --cap-add SYS_ADMIN -u tester \
         --network "container:$server" -v "$volume:/fixtures:ro" -v "$volume:/counts:ro" -v "$PWD:/lab:ro" \
         -e BUCKET -e READER -e READER_SECRET -e AWS_EC2_METADATA_DISABLED=true \
-        local/rff-m1:dev timeout 150 python3 -u /lab/metadata.py)
+        -e RFF_EXPERIMENT="$1" local/rff-m1:dev timeout 150 python3 -u /lab/metadata.py)
       for step in replace delete conflict revoke restore; do
-        if ! docker exec "$worker" timeout 30 sh -ec 'until test -f "/tmp/request-$1"; do sleep .1; done' sh "$step"; then
+        if ! docker exec "$worker" timeout 90 sh -ec 'until test -f "/tmp/request-$1"; do sleep .1; done' sh "$step"; then
           docker logs "$worker"
           exit 1
         fi

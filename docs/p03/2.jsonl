@@ -1,0 +1,12 @@
+{"calls": 32, "enabled": false, "head": 32, "joined": 0, "listing": 0, "logical": 32, "mode": "serial", "op": "fstat"}
+{"calls": 32, "enabled": false, "head": 64, "joined": 0, "listing": 64, "logical": 128, "mode": "serial", "op": "stat"}
+{"calls": 256, "enabled": false, "head": 256, "joined": 0, "listing": 0, "logical": 256, "mode": "same", "op": "fstat"}
+{"calls": 256, "enabled": false, "head": 512, "joined": 0, "listing": 512, "logical": 1024, "mode": "same", "op": "stat"}
+{"calls": 256, "enabled": false, "head": 256, "joined": 0, "listing": 0, "logical": 256, "mode": "distinct", "op": "fstat"}
+{"calls": 256, "enabled": false, "head": 512, "joined": 0, "listing": 512, "logical": 1024, "mode": "distinct", "op": "stat"}
+{"calls": 32, "enabled": true, "head": 32, "joined": 0, "listing": 0, "logical": 32, "mode": "serial", "op": "fstat"}
+{"calls": 32, "enabled": true, "head": 64, "joined": 0, "listing": 64, "logical": 128, "mode": "serial", "op": "stat"}
+{"calls": 256, "enabled": true, "head": 33, "joined": 223, "listing": 0, "logical": 256, "mode": "same", "op": "fstat"}
+{"calls": 256, "enabled": true, "head": 68, "joined": 889, "listing": 67, "logical": 1024, "mode": "same", "op": "stat"}
+{"calls": 256, "enabled": true, "head": 256, "joined": 0, "listing": 0, "logical": 256, "mode": "distinct", "op": "fstat"}
+{"calls": 256, "enabled": true, "head": 512, "joined": 224, "listing": 288, "logical": 1024, "mode": "distinct", "op": "stat"}

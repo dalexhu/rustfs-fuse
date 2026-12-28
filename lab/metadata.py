@@ -1,4 +1,4 @@
-"""P01/P02. Separate writer and mount containers, sharing only RustFS."""
+"""P01–P03. Separate writer and mount containers, sharing only RustFS."""
 import errno
 import json
 import os
@@ -7,6 +7,9 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from threading import Barrier
 from pathlib import Path
 
 bucket = os.environ["BUCKET"]
@@ -129,10 +132,53 @@ def regression(folder):
         print("PASS list allowed, stat/open/read denied, reopen after restore")
 
 
-def run():
+def contention(folder, trace, events, enabled):
+    """Compare synchronous bursts. Count operations, not timing under tracing."""
+    for mode, readers in [("serial", 1), ("same", 8), ("distinct", 8)]:
+        paths = [folder / f"{i if mode == 'distinct' else 0:05}" for i in range(readers)]
+        with ExitStack() as stack, ThreadPoolExecutor(readers) as pool:
+            fds = [stack.enter_context(p.open("rb", buffering=0)).fileno() for p in paths]
+            time.sleep(.1)
+            trace.seek(0, 2)
+            events.seek(0, 2)
+            for op in ("fstat", "stat"):
+                gate = Barrier(readers, timeout=5)
+
+                def burst(index):
+                    gate.wait()
+                    if op == "fstat":
+                        return os.fstat(fds[index]).st_size
+                    return paths[index].stat().st_size
+
+                rounds = 32
+                for _ in range(rounds):
+                    assert list(pool.map(burst, range(readers))) == [4096] * readers
+                time.sleep(.1)
+                calls = Counter(line.split()[1] for line in trace if line.startswith("lab "))
+                wire = Counter()
+                for line in events:
+                    method, status, _, _ = line.split()
+                    assert method in ("HEAD", "LIST") and status == "200"
+                    wire[method] += 1
+                count = rounds * readers
+                assert calls["getattr_file"] == count
+                assert all(calls[m] == wire[m] for m in ("HEAD", "LIST"))
+                # One logical query per lookup, another HEAD for each file
+                # lookup, and one HEAD for each file getattr.
+                logical = calls["lookup_root"] + 2 * calls["lookup_child"] + count
+                assert sum(wire.values()) + calls["joined"] == logical
+                if not enabled or readers == 1 or (mode == "distinct" and op == "fstat"):
+                    assert calls["joined"] == 0
+                print(json.dumps(dict(enabled=enabled, mode=mode, op=op, calls=count,
+                                      logical=logical, joined=calls["joined"],
+                                      head=wire["HEAD"], listing=wire["LIST"]), sort_keys=True))
+
+
+def run(enabled=False, compare=False):
     assert os.getuid() != 0
     env = dict(os.environ, AWS_ACCESS_KEY_ID=os.environ["READER"],
                AWS_SECRET_ACCESS_KEY=os.environ["READER_SECRET"], RUSTFS_FUSE_LAB_TRACE="1")
+    env["RUSTFS_FUSE_LAB_COALESCE"] = "1" if enabled else "0"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "mount"
         root.mkdir()
@@ -155,6 +201,10 @@ def run():
                 trace.seek(0, 2)
                 events.seek(0, 2)
                 baseline(root / "small", trace, events)
+                if compare:
+                    contention(root / "small", trace, events, enabled)
+                    if not enabled:
+                        return
                 regression(root / "small")
                 time.sleep(.1)
                 statuses = Counter()
@@ -177,5 +227,8 @@ def run():
 if __name__ == "__main__":
     if len(sys.argv) == 2:
         mutate(sys.argv[1])
+    elif os.environ.get("RFF_EXPERIMENT") == "coalesce":
+        run(compare=True)
+        run(enabled=True, compare=True)
     else:
         run()

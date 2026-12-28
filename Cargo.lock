@@ -1405,6 +1405,7 @@ dependencies = [
  "aws-sdk-s3",
  "clap",
  "fuser",
+ "futures-util",
  "libc",
  "tempfile",
  "tokio",

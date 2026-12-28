@@ -12,6 +12,7 @@ fuser = { version = "=0.16.0", default-features = false, features = ["abi-7-31"]
 libc = "0.2"
 
 [dependencies]
+futures-util = "0.3"
 aws-config = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "credentials-process"] }
 aws-sdk-s3 = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "rustls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "signal", "macros"] }

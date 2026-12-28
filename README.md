@@ -147,7 +147,10 @@ on a trusted isolated host. Exit 77 means FUSE prerequisites were unverified.
 For the isolated metadata and permissions regression alone, run
 `bash lab/s3.sh metadata`. It uses a temporary reader policy, an independent
 writer and a counting proxy. See [request attribution and regression
-results](docs/p01-p02/README.md). The full suite includes this stage.
+results](docs/p01-p02/README.md). The full suite includes this stage and the
+[experimental metadata coalescing comparison](docs/p03/README.md). Run
+`bash lab/s3.sh coalesce` for the comparison alone. Coalescing is disabled
+by default and does not change the mount TTL.
 
 Ordinary CI does not request device access. See the [acceptance report and
 packaging instructions](docs/m5.zh-CN.md) and [T20 comparison](docs/t20/README.md).
