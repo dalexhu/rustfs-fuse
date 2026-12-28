@@ -101,6 +101,7 @@ impl ReadStore for S3Store {
         if !(1..=1000).contains(&req.limit) {
             return Err(invalid);
         }
+        crate::lab_event("LIST");
         let out = self
             .client
             .list_objects_v2()
@@ -148,6 +149,7 @@ impl ReadStore for S3Store {
         })
     }
     async fn head(&self, key: &str) -> Result<Meta> {
+        crate::lab_event("HEAD");
         let out = self
             .client
             .head_object()
@@ -184,6 +186,7 @@ impl ReadStore for S3Store {
             return Err(StoreError::InvalidRange);
         }
         let status = Status::default();
+        crate::lab_event("GET");
         let mut out = self
             .client
             .get_object()

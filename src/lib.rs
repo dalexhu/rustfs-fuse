@@ -32,3 +32,14 @@ pub mod mount;
 pub mod namespace;
 pub mod s3;
 pub mod store;
+
+/// Opt-in lab events. Only fixed operation labels, never request fields.
+fn lab_event(operation: &'static str) {
+    use std::{io::Write, sync::LazyLock};
+    static ENABLED: LazyLock<bool> = LazyLock::new(|| {
+        std::env::var_os("RUSTFS_FUSE_LAB_TRACE").as_deref() == Some("1".as_ref())
+    });
+    if *ENABLED {
+        let _ = writeln!(std::io::stderr().lock(), "lab {operation}");
+    }
+}

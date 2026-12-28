@@ -213,3 +213,57 @@ async fn production_limit_rejects_item_50001() {
     ));
     assert!(t.get(2).is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn cancel_second_page_then_retry_conflict_from_start() {
+    let store = Script::default();
+    let nodes = Inodes::new(2);
+    let budget = Budget::new(1800);
+    page(&store, &["a"], &[], Some("next"));
+    store.push(
+        Duration::from_secs(60),
+        Reply::List(Err(StoreError::Forbidden)),
+    );
+    // Drop the in-flight page future while a file and token consume the budget.
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(1),
+            snapshot(&store, &nodes, budget.clone())
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(store.requests.lock().unwrap().len(), 2);
+    assert!(nodes.get(2).is_none());
+
+    for reverse in [false, true] {
+        if reverse {
+            page(&store, &[], &["a/"], Some("fresh"));
+            page(&store, &["a"], &[], None);
+        } else {
+            page(&store, &["a"], &[], Some("fresh"));
+            page(&store, &[], &["a/"], None);
+        }
+        let snap = snapshot(&store, &nodes, budget.clone()).await.unwrap();
+        assert_eq!(snap.conflicts, 1);
+        let mut children = Vec::new();
+        snap.emit(2, |row, _| {
+            children.push((row.name.clone(), row.kind));
+            false
+        })
+        .unwrap();
+        assert_eq!(children, [("a".to_owned(), Kind::Directory)]);
+    }
+    let calls = store.requests.lock().unwrap();
+    let tokens: Vec<_> = calls
+        .iter()
+        .map(|call| match call {
+            support::Request::List(req) => req.token.as_deref(),
+            _ => panic!("unexpected non-list request"),
+        })
+        .collect();
+    assert_eq!(
+        tokens,
+        [None, Some("next"), None, Some("fresh"), None, Some("fresh")]
+    );
+}

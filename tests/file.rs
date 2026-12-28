@@ -259,3 +259,41 @@ async fn detached_handles_drain_and_late_opens_cannot_repopulate_the_table() {
         Err(OpenError::Table(TableError::Full))
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_open_and_revocation_never_reuse_lookup_metadata() {
+    let table = Inodes::new(2);
+    let files = Files::new(1);
+    let s = Script::default();
+    let node = fixture(&s, &table).await;
+    s.push(
+        Duration::from_secs(60),
+        Reply::Head(Err(StoreError::Timeout)),
+    );
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(1),
+            files.open(&s, node.clone(), false)
+        )
+        .await
+        .is_err()
+    );
+    s.push(Duration::ZERO, Reply::Head(Err(StoreError::Forbidden)));
+    assert_eq!(
+        files.open(&s, node.clone(), false).await,
+        Err(OpenError::Store(StoreError::Forbidden))
+    );
+    head(&s, 4, Some("\"fresh\""));
+    let id = files.open(&s, node.clone(), false).await.unwrap();
+    let handle = files.get(id, node.id).unwrap();
+    assert_eq!(handle.state.length, 4);
+    s.push(Duration::ZERO, Reply::Range(Err(StoreError::Forbidden)));
+    assert_eq!(handle.read(&s, 0, 4).await, Err(StoreError::Forbidden));
+    files.release(id, node.id).unwrap();
+    head(&s, 8, Some("\"restored\""));
+    let reopened = files.open(&s, node.clone(), false).await.unwrap();
+    let current = files.get(reopened, node.id).unwrap();
+    assert_eq!(current.state.etag, "\"restored\"");
+    assert_eq!(current.state.length, 8);
+    assert_eq!(s.requests.lock().unwrap().len(), 7);
+}

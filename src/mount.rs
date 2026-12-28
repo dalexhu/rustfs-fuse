@@ -102,6 +102,11 @@ impl Filesystem for Files {
         }
     }
     fn lookup(&mut self, _: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEntry) {
+        crate::lab_event(if parent == 1 {
+            "lookup_root"
+        } else {
+            "lookup_child"
+        });
         let Some(parent) = self.nodes.get(parent) else {
             return reply.error(libc::ESTALE);
         };
@@ -145,8 +150,10 @@ impl Filesystem for Files {
         };
         let owner = self.owner;
         if node.entry.kind() == Kind::Directory {
+            crate::lab_event("getattr_dir");
             return reply.attr(&Duration::ZERO, &attr(ino, &node.entry, owner));
         }
+        crate::lab_event("getattr_file");
         let store = self.store.clone();
         let key = node.entry.key().to_owned();
         self.executor.submit(
@@ -169,6 +176,7 @@ impl Filesystem for Files {
         );
     }
     fn opendir(&mut self, _: &Request<'_>, ino: u64, _: i32, reply: ReplyOpen) {
+        crate::lab_event("opendir");
         let Some(node) = self.nodes.get(ino) else {
             return reply.error(libc::ESTALE);
         };
@@ -181,6 +189,7 @@ impl Filesystem for Files {
         }
     }
     fn readdir(&mut self, _: &Request<'_>, ino: u64, fh: u64, offset: i64, reply: ReplyDirectory) {
+        crate::lab_event("readdir");
         let Ok(handle) = self.dirs.get(fh, ino) else {
             return reply.error(libc::EBADF);
         };
@@ -231,6 +240,7 @@ impl Filesystem for Files {
         );
     }
     fn releasedir(&mut self, _: &Request<'_>, ino: u64, fh: u64, _: i32, reply: ReplyEmpty) {
+        crate::lab_event("releasedir");
         if self.dirs.release(fh, ino).is_ok() {
             reply.ok()
         } else {
@@ -239,6 +249,7 @@ impl Filesystem for Files {
     }
 
     fn open(&mut self, _: &Request<'_>, ino: u64, flags: i32, reply: ReplyOpen) {
+        crate::lab_event("open");
         if flags & libc::O_ACCMODE != libc::O_RDONLY || flags & (libc::O_TRUNC | libc::O_CREAT) != 0
         {
             return reply.error(libc::EROFS);
@@ -282,6 +293,7 @@ impl Filesystem for Files {
         _: Option<u64>,
         reply: ReplyData,
     ) {
+        crate::lab_event("read");
         let Some(file) = self
             .files
             .as_ref()
@@ -325,6 +337,7 @@ impl Filesystem for Files {
         _: bool,
         reply: ReplyEmpty,
     ) {
+        crate::lab_event("release");
         if self
             .files
             .as_ref()

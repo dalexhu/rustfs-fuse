@@ -144,6 +144,11 @@ See the [test protocol, findings and limitations](docs/t05/README.md) and [five-
 
 After building the lab image above, run `bash lab/verify.sh "/tmp/rff-check-$(date +%s)"`
 on a trusted isolated host. Exit 77 means FUSE prerequisites were unverified.
+For the isolated metadata and permissions regression alone, run
+`bash lab/s3.sh metadata`. It uses a temporary reader policy, an independent
+writer and a counting proxy. See [request attribution and regression
+results](docs/p01-p02/README.md). The full suite includes this stage.
+
 Ordinary CI does not request device access. See the [acceptance report and
 packaging instructions](docs/m5.zh-CN.md) and [T20 comparison](docs/t20/README.md).
 
