@@ -19,3 +19,5 @@ See the [v0.1.x roadmap and release criteria (中文)](docs/roadmap.zh-CN.md).
 ## 中文简介
 
 rustfs-fuse 计划通过标准 S3 API 将已有的 RustFS 桶挂载为本地目录。首版聚焦 Linux 只读访问，保留原始对象和路径。项目处于规划阶段，尚无可安装版本。
+
+[竞品技术调研](docs/research.zh-CN.md) · [架构设计](docs/architecture.zh-CN.md) · [v0.1.0 开发任务](docs/v0.1.0.zh-CN.md)

@@ -1,5 +1,7 @@
 # rustfs-fuse 0.1.x 规划
 
+[竞品技术调研](research.zh-CN.md) · [架构设计](architecture.zh-CN.md) · [v0.1.0 开发任务](v0.1.0.zh-CN.md)
+
 ## 版本边界
 
 | 版本 | 目标 | 发布条件 |
