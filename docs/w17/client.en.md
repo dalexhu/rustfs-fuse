@@ -1,6 +1,6 @@
 # W17 · In-place writes through FUSE
 
-[中文](client.zh-CN.md) · [Independent S3 probes](README.md) · [Both rounds](client.md) · [Samples](client.jsonl)
+[中文](client.zh-CN.md) · [Independent S3 probes](README.md) · [Both rounds](client.md) · [Samples](client.jsonl) · [Parallel copy](parallel.en.md)
 
 ## Decision
 
@@ -29,5 +29,5 @@ gh workflow run native.yml --ref "$TEST_REF" -f suite=w17client
 gh run watch "$RUN_ID"
 work=$(mktemp -d)
 gh run download "$RUN_ID" -D "$work/raw"
-python3 -B lab/w17_client_check.py "$work/raw" --run "$RUN_ID" --commit "$TEST_SHA" --pack "$work/client.jsonl"
+python3 -B lab/w17_client_check.py "$work/raw" --parallel --run "$RUN_ID" --commit "$TEST_SHA" --pack "$work/client.jsonl"
 ```

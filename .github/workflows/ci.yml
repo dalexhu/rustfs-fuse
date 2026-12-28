@@ -34,6 +34,10 @@ jobs:
           done
           python3 -B lab/w17_client_test.py
           python3 -B lab/w17_client_check.py docs/w17/client.jsonl --report-only | diff - docs/w17/client.md
+          python3 -B lab/summarize_w16.py docs/w16/guards.jsonl.gz --report-only \
+            --run 52404628438 --commit bda14382a4b56edcf496222c4f9791627a09ac72 | diff - docs/w16/guards.md
+          python3 -B lab/w17_client_check.py docs/w17/parallel.jsonl --parallel --report-only \
+            --run 52404806181 --commit 93ff7ea9d915af1ded5afbbc3cb78d02f0772651 | diff - docs/w17/parallel.md
       - name: Check isolated multipart feature
         run: |
           cargo clippy --locked --offline --all-targets --features lab-multipart -- -D warnings

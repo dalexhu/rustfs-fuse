@@ -1,6 +1,6 @@
 # W17 · FUSE 等长随机改写
 
-[English](client.en.md) · [独立 S3 探针](README.zh-CN.md) · [两轮耗时](client.md) · [原始记录](client.jsonl)
+[English](client.en.md) · [独立 S3 探针](README.zh-CN.md) · [两轮耗时](client.md) · [原始记录](client.jsonl) · [并行复制复验](parallel.zh-CN.md)
 
 ## 结论
 

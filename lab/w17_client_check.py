@@ -1,5 +1,6 @@
 """Recompute the FUSE W17 experiment and reject incomplete or mixed artifacts."""
 import argparse
+from itertools import permutations
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -59,7 +60,7 @@ def collect(root):
                        samples=[parse(s) for s in log if s.startswith('{"run"')])
 
 
-def check(batch):
+def check(batch, parallel=False):
     assert set(batch) == set("route run round workflow attempt digest commit kernel checks samples".split())
     route, number, run = batch["route"], batch["round"], batch["run"]
     assert route in ROUTES and number in (1, 2)
@@ -71,32 +72,42 @@ def check(batch):
     backends = {"N1": [0], "A": [1], "proxy": [2, 3, 4]}[route]
     assert batch["checks"] in [CHECKS + ([f"PASS successful PUT backends {n}"] if n else []) + ends
                                for n in backends]
-    assert len(batch["samples"]) == 66
+    variants = ("base", "copy", "parallel") if parallel else ("base", "copy")
+    assert len(batch["samples"]) == 33 * len(variants)
     rows = iter(batch["samples"])
-    times = {"base": [], "copy": []}
+    times = {k: [] for k in variants}
     for rep in range(33):
-        for variant in (("base", "copy") if (rep + number) % 2 else ("copy", "base")):
+        if parallel:
+            order = list(permutations(variants))[(rep + 3*number) % 6]
+        else:
+            order = variants if (rep + number) % 2 else variants[::-1]
+        for variant in order:
             row = next(rows)
-            assert set(row) == FIELDS
+            assert set(row) == (FIELDS | {"overlap"} if parallel else FIELDS)
+            if parallel:
+                assert type(row["overlap"]) is int
+                assert 0 <= row["overlap"] <= {"base": 0, "copy": 1, "parallel": 4}[variant]
             assert (row["run"], row["route"], row["round"], row["rep"], row["variant"]) == (
                 run, route, number, rep, variant)
             assert all(type(row[k]) is int for k in FIELDS - {"run", "variant", "route"})
             assert row["offset"] == (rep % 8)*PART + (42 + rep*7919) % PART
-            upload = PART if variant == "copy" else SIZE
+            upload = SIZE if variant == "base" else PART
             assert (row["download"], row["upload"], row["copied"]) == (SIZE, upload, SIZE-upload)
-            assert row["requests"] == (81 if variant == "copy" else 70)
+            assert row["requests"] == (70 if variant == "base" else 81)
             assert row["http"] > SIZE + upload and 0 < row["sync_ns"] < row["ns"]
             if rep >= 3:
                 times[variant].append(row)
+    if parallel:
+        assert max(r["overlap"] for r in times["parallel"]) >= 2, "no overlapping copy observed"
     return times
 
 
-def report(records):
+def report(records, parallel=False):
     pending = {(r, i) for r in ROUTES for i in (1, 2)}
     runs, sources, hosts = set(), set(), {}
     output, failures = [], []
     for batch in records:
-        data = check(batch)
+        data = check(batch, parallel)
         route, number = batch["route"], batch["round"]
         pending.remove((route, number))
         assert batch["run"] not in runs
@@ -104,20 +115,26 @@ def report(records):
         sources.add(tuple(batch[k] for k in ("workflow", "attempt", "commit", "digest")))
         assert hosts.setdefault(route, batch["kernel"]) == batch["kernel"]
         row = [route, str(number), batch["run"]]
-        for name in ("base", "copy"):
+        for name in data:
             for metric in ("sync_ns", "ns"):
                 values = sorted(s[metric] for s in data[name])
                 row.extend([f"{median(values)/1e6:.2f}", f"{values[28]/1e6:.2f}"])
             if name == "base":
                 baseline = values[28]
+            if name == "copy":
+                serial = values[28]
+        if parallel:
+            row.extend([str(max(r["overlap"] for r in data["parallel"])),
+                        f"{(values[28]/serial-1)*100:+.2f}%"])
         change = (values[28] / baseline - 1) * 100
         if values[28]*10 > baseline*11:
             failures.append((route, number))
         row.append(f"{change:+.2f}%")
         output.append("| " + " | ".join(row) + " |")
     assert not pending and len(sources) == 1
-    print("| Route | Round | Run | PUT fsync ms | p95 | PUT total ms | p95 | Copy fsync ms | p95 | Copy total ms | p95 | Total p95 change |")
-    print("|---" * 12 + "|")
+    extra = " Parallel fsync ms | p95 | Parallel total ms | p95 | Peak copies | vs serial |" if parallel else ""
+    print("| Route | Round | Run | PUT fsync ms | p95 | PUT total ms | p95 | Copy fsync ms | p95 | Copy total ms | p95 |" + extra + " Total p95 change |")
+    print("|---" * (18 if parallel else 12) + "|")
     print(*output, sep="\n")
     return failures
 
@@ -129,12 +146,13 @@ if __name__ == "__main__":
     cli.add_argument("--run")
     cli.add_argument("--commit")
     cli.add_argument("--report-only", action="store_true", help="report p95 misses without changing correctness gates")
+    cli.add_argument("--parallel", action="store_true", help="require three-way comparison and overlapping copies")
     opts = cli.parse_args()
     if opts.source.is_dir():
         records = list(collect(opts.source))
     else:
         records = [parse(s) for s in opts.source.read_text().splitlines()]
-    failures = report(records)
+    failures = report(records, opts.parallel)
     assert not opts.run or records[0]["workflow"] == opts.run
     assert not opts.commit or records[0]["commit"] == opts.commit
     if opts.pack:

@@ -248,12 +248,18 @@ impl Workspace {
             return Ok(false);
         }
         self.capacity(id, n.size)?;
-        self.plain(id)?;
-        if !self
+        // A conditional probe alone cannot authorize an empty stage.
+        let skip = self
             .rt
-            .block_on(self.store.can_skip_body(&n.key, tag))
-            .map_err(remote)?
-        {
+            .block_on(async {
+                let (plain, probe) = tokio::join!(
+                    self.store.plain_version(&n.key, tag, n.base_size),
+                    self.store.can_skip_body(&n.key, tag)
+                );
+                plain.and(probe)
+            })
+            .map_err(remote)?;
+        if !skip {
             return Ok(false);
         }
         self.install_empty_stage(id)?;
@@ -425,15 +431,26 @@ impl Workspace {
         let prefix = format!("{key}/");
         self.rt
             .block_on(async {
-                let page = self
-                    .store
-                    .list(List {
+                // Rename separately checks both keys before entering publish.
+                let check = async {
+                    if n.key == key
+                        && let Some(base) = tag.as_deref()
+                    {
+                        self.store.plain_version(&key, base, n.base_size).await?;
+                    }
+                    Ok::<_, StoreError>(())
+                };
+                let (plain, page) = tokio::join!(
+                    check,
+                    self.store.list(List {
                         prefix,
                         delimiter: None,
                         limit: 1,
                         token: None,
                     })
-                    .await?;
+                );
+                plain?;
+                let page = page?;
                 if !page.objects.is_empty() || page.truncated {
                     return Err(StoreError::PreconditionFailed);
                 }
@@ -481,7 +498,7 @@ impl Workspace {
             return Ok(());
         }
         let mut intent = self.intent(id, None)?;
-        let result = self.plain(id).and_then(|_| self.publish(id, &mut intent));
+        let result = self.publish(id, &mut intent);
         if let Err(e) = result {
             self.fail(id, &mut intent, e)
         }
@@ -744,6 +761,82 @@ mod tests {
         };
         ws.insert(Node::new(String::new(), true)).unwrap();
         ws
+    }
+    // Withhold every reply until all three checks arrive. A serial implementation
+    // times out. Deny HEAD and tagging together to check error precedence.
+    #[tokio::test]
+    async fn guards_overlap_and_fail_closed() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+            time::{Duration, timeout},
+        };
+        for commit in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let mut ws = workspace(&dir).await;
+            ws.store = S3Store::fixture(listener.local_addr().unwrap());
+            let mut node = Node::new("doc".into(), false);
+            node.tag = Some("\"base\"".into());
+            node.size = 4;
+            node.base_size = 4;
+            let id = ws.insert(node).unwrap();
+            let operation = tokio::task::spawn_blocking(move || {
+                let result = if commit {
+                    ws.install_empty_stage(id).unwrap();
+                    ws.commit(id)
+                } else {
+                    ws.try_empty_stage(id).map(|_| ())
+                };
+                (ws, result)
+            });
+            let mut replies = vec![];
+            let mut seen = vec![];
+            timeout(Duration::from_secs(5), async {
+                for _ in 0..3 {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let mut stream = BufReader::new(socket);
+                    let mut request = String::new();
+                    while !request.ends_with("\r\n\r\n") {
+                        assert!(stream.read_line(&mut request).await.unwrap() > 0);
+                    }
+                    let req = request.to_ascii_lowercase();
+                    let (name, status) = if req.starts_with("head ") {
+                        assert!(req.contains("if-match: \"base\""));
+                        ("head", 412)
+                    } else if req.contains("?tagging") {
+                        ("tags", 403)
+                    } else if commit {
+                        assert!(req.contains("list-type=2"));
+                        ("list", 403)
+                    } else {
+                        assert!(req.contains("if-none-match: \"base\""));
+                        assert!(req.contains("range: bytes=0-0"));
+                        ("probe", 304)
+                    };
+                    seen.push(name);
+                    replies.push((stream.into_inner(), status));
+                }
+            })
+            .await
+            .unwrap();
+            seen.sort();
+            assert_eq!(
+                seen,
+                ["head", if commit { "list" } else { "probe" }, "tags"]
+            );
+            replies.sort_by_key(|(_, status)| *status);
+            for (mut socket, status) in replies {
+                socket.write_all(format!("HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+            }
+            let (ws, result) = timeout(Duration::from_secs(5), operation)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(result, Err(ESTALE));
+            assert_eq!(ws.disk(id).exists(), commit);
+            assert_eq!(ws.node(id).unwrap().size, if commit { 0 } else { 4 });
+        }
     }
     #[tokio::test]
     async fn exclusive_truncate_and_offsets() {

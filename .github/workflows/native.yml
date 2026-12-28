@@ -266,14 +266,16 @@ jobs:
           path: dist/raw
       - name: Check both rounds and enforce the p95 limit
         run: |
+          args=()
           if [[ "${{ inputs.suite }}" == w16 ]]; then
             check=lab/summarize_w16.py
             pack=dist/checked.jsonl.gz
           else
+            args=(--parallel)
             check=lab/w17_client_check.py
             pack=dist/checked.jsonl
           fi
-          python3 -B "$check" dist/raw --run "$GITHUB_RUN_ID" --commit "$GITHUB_SHA" --pack "$pack" | tee dist/comparison.md
+          python3 -B "$check" "${args[@]}" dist/raw --run "$GITHUB_RUN_ID" --commit "$GITHUB_SHA" --pack "$pack" | tee dist/comparison.md
         shell: bash
       - uses: actions/upload-artifact@v4
         if: always()

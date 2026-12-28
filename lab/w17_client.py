@@ -12,7 +12,8 @@ import time
 
 from lab_routes import port
 from rust_editor import fails, session as retained
-from w05 import events, session
+from w05 import env, events, session
+from itertools import permutations
 from write_contract import bucket, client, put, read, status
 
 if not __debug__ or os.getuid() == 0:
@@ -39,8 +40,9 @@ class Lost(BaseHTTPRequestHandler):
 def collect():
     time.sleep(.025)
     upload = copied = download = calls = http = 0
+    copies = []
     for line in events:
-        method, code, length, body, request, response, _, bounds = line.split()
+        method, code, length, body, request, response, _, bounds, end, duration = line.split()
         assert 200 <= int(code) < 300, (method, code)
         calls += 1
         http += int(request) + int(response)
@@ -49,9 +51,14 @@ def collect():
         if bounds.startswith("bytes="):
             lo, hi = map(int, bounds[6:].split("-"))
             copied += hi-lo+1
+            finish = int(end.replace(".", ""))
+            copies.append((finish - int(duration.replace(".", "")), finish))
         elif method == "PUT":
             upload += int(length)
-    return dict(upload=upload, copied=copied, download=download, requests=calls, http=http)
+    # Nginx logs millisecond intervals. Ignore touching endpoints and
+    # sub-millisecond requests. Count only overlapping clean copies.
+    overlap = max((sum(a <= start < b for a,b in copies) for start,_ in copies), default=0)
+    return dict(overlap=overlap, upload=upload, copied=copied, download=download, requests=calls, http=http)
 
 
 def check_pending():
@@ -87,8 +94,12 @@ def safety():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            for name, code in (("conflict", errno.ESTALE), ("lost", errno.EIO)):
-                original = bytes(PART+2)
+            cases = [("conflict", errno.ESTALE), ("lost", errno.EIO)]
+            if os.environ["W17_MODE"] == "smoke":
+                # Reject the sixth part while siblings are in flight.
+                cases.append(("late", errno.ESTALE))
+            for name, code in cases:
+                original = bytes(7*PART+2 if name == "late" else PART+2)
                 assert put(name, original) == 200
                 with TemporaryDirectory() as tmp:
                     mnt, stage = Path(tmp)/"mnt", Path(tmp)/"stage"
@@ -101,11 +112,13 @@ def safety():
                     record, = stage.glob("*.json")
                     intent = json.loads(record.read_bytes())
                     assert intent["version"] == 2
-                    assert intent["multipart"]["step"] == ("aborted" if name == "conflict" else "completing")
+                    assert intent["multipart"]["step"] == ("completing" if name == "lost" else "aborted")
+                    if name == "late":
+                        assert len(intent["multipart"]["parts"]) == 5
                     from w16 import export
                     draft = b"B"+original[1:]
                     export(stage, draft)
-                    assert read(name) == (original if name == "conflict" else draft)
+                    assert read(name) == (draft if name == "lost" else original)
                     check_pending()
                     print("PASS", name, "journal and draft")
             assert server.calls == 1 and server.code == 200
@@ -124,10 +137,12 @@ def bench():
         pos = (rep % 8)*PART + (42 + rep*7919) % PART
         model = bytearray(original)
         model[pos] = 120
-        order = ["base", "copy"] if (rep+number) % 2 else ["copy", "base"]
+        # All six orders occur five times in each measured round.
+        order = list(permutations(("base", "copy", "parallel")))[(rep+3*number) % 6]
         for variant in order:
-            if mode == "smoke" and variant == "base":
+            if mode == "smoke" and variant != "parallel":
                 continue
+            env["RUSTFS_FUSE_LAB_COPY"] = "w17-parallel" if variant == "parallel" else "w17"
             assert put(key, original) == 200
             with session(binary=BASE if variant == "base" else "/client") as (mnt, _, _):
                 time.sleep(.025)
@@ -140,7 +155,7 @@ def bench():
                     done = time.monotonic_ns()
                 end = time.monotonic_ns()
                 traffic = collect()
-            expected = PART if variant == "copy" else len(original)
+            expected = len(original) if variant == "base" else PART
             assert traffic["download"] == len(original) and traffic["upload"] == expected, traffic
             assert traffic["copied"] == len(original)-expected
             assert read(key) == model

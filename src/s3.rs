@@ -318,6 +318,11 @@ impl S3Store {
         Ok(())
     }
     pub(crate) async fn plain_version(&self, key: &str, tag: &str, len: u64) -> Result<()> {
+        // Both operations are read-only. Drain both and keep HEAD error precedence.
+        let (head, tags) = tokio::join!(self.check_head(key, tag, len), self.check_tags(key));
+        head.and(tags)
+    }
+    async fn check_head(&self, key: &str, tag: &str, len: u64) -> Result<()> {
         let head = self
             .client
             .head_object()
@@ -356,6 +361,9 @@ impl S3Store {
         {
             return Err(StoreError::Service(501));
         }
+        Ok(())
+    }
+    async fn check_tags(&self, key: &str) -> Result<()> {
         let tags = self
             .client
             .get_object_tagging()
@@ -373,3 +381,24 @@ impl S3Store {
 
 #[cfg(all(target_os = "linux", feature = "lab-multipart"))]
 pub(crate) mod multipart;
+
+#[cfg(all(test, target_os = "linux"))]
+impl S3Store {
+    pub(crate) fn fixture(addr: std::net::SocketAddr) -> Self {
+        use aws_sdk_s3::config::{BehaviorVersion, Credentials};
+        let endpoint = format!("http://{addr}");
+        let config = aws_sdk_s3::config::Builder::new()
+            .behavior_version(BehaviorVersion::latest())
+            .credentials_provider(Credentials::new("test", "fixture", None, None, "loopback"))
+            .region(Region::new("us-east-1"))
+            .endpoint_url(&endpoint)
+            .force_path_style(true)
+            .retry_config(RetryConfig::disabled())
+            .build();
+        Self {
+            client: Client::from_conf(config),
+            endpoint,
+            bucket: "fixture".into(),
+        }
+    }
+}
