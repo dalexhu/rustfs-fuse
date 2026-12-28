@@ -1,0 +1,25 @@
+{
+  "scope": "D1_CONTROL_ONLY",
+  "image": "rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620",
+  "rounds": [
+    {
+      "run": "rff-e6e4ee13c6816513",
+      "marker_reads": 25,
+      "drives": 4,
+      "sets": 1,
+      "parity": 2,
+      "proxy_backends": 4,
+      "cleanup": true
+    },
+    {
+      "run": "rff-3a1bad0ae755570d",
+      "marker_reads": 25,
+      "drives": 4,
+      "sets": 1,
+      "parity": 2,
+      "proxy_backends": 4,
+      "cleanup": true
+    }
+  ],
+  "quorum": "not inferred"
+}
