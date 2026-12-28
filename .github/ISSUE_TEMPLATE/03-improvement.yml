@@ -1,0 +1,23 @@
+name: Proposal or documentation / 建议与文档
+description: Propose a change to the client, examples or documentation.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case or documentation gap / 场景或文档缺口
+      description: What are you trying to do? Link the affected page if applicable. Please omit private data.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome / 期望结果
+      description: Give an example and describe how to check the change.
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility and alternatives / 兼容性与替代方案
+      description: Consider read-only access, stale metadata, permission changes and existing CLI users.

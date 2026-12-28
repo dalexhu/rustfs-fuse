@@ -1,0 +1,28 @@
+name: Performance / 性能
+description: Compare request counts, latency, throughput or memory.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Use synthetic data. Remove credentials, signed URLs, real object names and private hostnames.
+  - type: textarea
+    id: setup
+    attributes:
+      label: Environment and versions / 环境与版本
+      description: Client commit, RustFS version, kernel, FUSE, architecture, network path and experimental flags.
+    validations:
+      required: true
+  - type: textarea
+    id: workload
+    attributes:
+      label: Workload / 负载
+      description: Directory size, object size, operation, same or distinct keys, concurrency, cold or repeated run and commands.
+    validations:
+      required: true
+  - type: textarea
+    id: comparison
+    attributes:
+      label: Baseline and measurements / 对照数据
+      description: Give units, repetitions, completion counts, errors and verification method. Separate request counts from elapsed time.
+    validations:
+      required: true

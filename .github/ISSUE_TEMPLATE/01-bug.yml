@@ -1,0 +1,37 @@
+name: Bug report / 缺陷
+description: Report unexpected mount, listing, read or unmount behavior.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or 中文. Use synthetic names and redacted logs. Never paste credentials,
+        signed URLs or customer data. [Report security problems privately](https://github.com/dalexhu/rustfs-fuse/security/advisories/new).
+  - type: input
+    id: versions
+    attributes:
+      label: Client version or commit and RustFS version / 版本
+      placeholder: rustfs-fuse v0.1.0, RustFS 1.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Linux and FUSE environment / 环境
+      description: Distribution, kernel, architecture, fusermount3 version, container or VM, native or emulated.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal reproduction / 复现步骤
+      description: Include sanitized mount options, synthetic object layout and exact operations. Mention any concurrent object changes.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior / 预期与实际
+      description: Include errno, checksums or directory counts if relevant. Does direct S3 show the same symptom?
+    validations:
+      required: true

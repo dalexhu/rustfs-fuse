@@ -155,6 +155,12 @@ by default and does not change the mount TTL.
 Ordinary CI does not request device access. See the [acceptance report and
 packaging instructions](docs/m5.zh-CN.md) and [T20 comparison](docs/t20/README.md).
 
+## Community / 参与贡献
+
+[Report a bug, suggest an improvement or ask a question](https://github.com/dalexhu/rustfs-fuse/issues/new/choose)
+· [Contributing / 贡献指南](CONTRIBUTING.md)
+· [Private security reports / 私密漏洞报告](SECURITY.md)
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [CHANGELOG](CHANGELOG.md).
