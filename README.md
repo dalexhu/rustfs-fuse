@@ -2,7 +2,7 @@
 
 An independent Rust project to mount an existing RustFS bucket as a local directory through the S3 API.
 
-**v0.1.0 release preparation** · Browse directories and read objects through a Linux FUSE mount. This project is unaffiliated with the RustFS maintainers.
+**[v0.1.0 released](https://github.com/dalexhu/rustfs-fuse/releases/tag/v0.1.0)** · Browse directories and read objects through a Linux FUSE mount. This project is unaffiliated with the RustFS maintainers.
 
 The first release targets read-only Linux mounts. An object called `reports/2026/data.csv` should appear at `<mountpoint>/reports/2026/data.csv`. Existing S3 clients keep using the same objects. The client needs no server changes or external metadata database.
 
@@ -18,7 +18,7 @@ See the [v0.1.x roadmap and release criteria (中文)](docs/roadmap.zh-CN.md).
 
 ## 中文简介
 
-rustfs-fuse 通过标准 S3 API 将已有的 RustFS 桶挂载为本地目录。首版聚焦 Linux 只读访问，保留原始对象和路径。已支持 Linux 目录浏览、属性查询、顺序读取和随机读取，尚未正式发布。见 [M5 验收与候选包](docs/m5.zh-CN.md)。
+rustfs-fuse 通过标准 S3 API 将已有的 RustFS 桶挂载为本地目录。首版聚焦 Linux 只读访问，保留原始对象和路径。已支持 Linux 目录浏览、属性查询、顺序读取和随机读取。[发布与复验](docs/t23.zh-CN.md) · [v0.1.1 规划](docs/v0.1.1.zh-CN.md)
 
 [竞品技术调研](docs/research.zh-CN.md) · [架构设计](docs/architecture.zh-CN.md) · [v0.1.0 开发任务](docs/v0.1.0.zh-CN.md)
 
@@ -33,8 +33,9 @@ cargo build --locked --release --bin rustfs-fuse
 install -Dm755 target/release/rustfs-fuse "$HOME/.local/bin/rustfs-fuse"
 ```
 
-Alternatively, with the Linux x86_64 GNU candidate and its trusted checksum
-file in the same directory, use a recent glibc system with FUSE 3 and CA
+Alternatively, download the Linux x86_64 GNU archive and SHA256SUMS from
+[the release page](https://github.com/dalexhu/rustfs-fuse/releases/tag/v0.1.0) into the same directory.
+Use a recent glibc system with FUSE 3 and CA
 certificates. Debian 13 is the tested userspace. No kernel driver is bundled.
 
 ```sh
