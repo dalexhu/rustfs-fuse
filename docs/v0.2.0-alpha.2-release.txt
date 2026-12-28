@@ -1,0 +1,171 @@
+main 407bd87b96f3826a817203107bd183fd9e9e6862 https://github.com/dalexhu/rustfs-fuse/actions/runs/52395109652
+native 30bebb54e0ae188b77b3abebb7b5731e68eff901 https://github.com/dalexhu/rustfs-fuse/actions/runs/52395585455
+tag 30bebb54e0ae188b77b3abebb7b5731e68eff901 https://github.com/dalexhu/rustfs-fuse/actions/runs/52395547169
+rustfs-fuse-v0.2.0-alpha.2-linux-x86_64.tar.gz 7369493 sha256:40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0
+SHA256SUMS 113 sha256:91c4f072d1c08628051ea70f73aa9f10d586b39c996207c3dbb0066c8b44f931
+ELF 45d6ad3412466174c9f55e57b5e7aed40246343db3bf9b0403399c306a09212e
+local mounts=15 offline=1 notices=187
+writes
+Linux 7.0.0-1020-azure x86_64
+runner=github-hosted arch=X64 vm=microsoft
+amd64 sha256:a0b1b220ce65adf5d55400b551ce596a5fec85abd1c830e71d976cbdb16f569d
+sha256:731e5da6197ab36a70be97a3fc094e9b56958c2f6ec2c1386189c5817f28b249
+image=rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+proxy=nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+amd64 sha256:b28282fe270710cfd9cbe780110fe29cfbedf7fda38d3154a539056843fcc667
+mc.bin version RELEASE.2025-08-13T08-35-41Z (commit-id=7394ce0dd2a80935aded936b09fa12cbb3cb8096)
+faults
+Linux 7.0.0-1020-azure x86_64
+runner=github-hosted arch=X64 vm=microsoft
+amd64 sha256:a0b1b220ce65adf5d55400b551ce596a5fec85abd1c830e71d976cbdb16f569d
+sha256:731e5da6197ab36a70be97a3fc094e9b56958c2f6ec2c1386189c5817f28b249
+image=rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+proxy=nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+amd64 sha256:463b17e99214282017960428d659f568b96e4394a1251f7576a825c2344b04f4
+mc.bin version RELEASE.2025-08-13T08-35-41Z (commit-id=7394ce0dd2a80935aded936b09fa12cbb3cb8096)
+bench
+Linux 7.0.0-1020-azure x86_64
+runner=github-hosted arch=X64 vm=microsoft
+amd64 sha256:a0b1b220ce65adf5d55400b551ce596a5fec85abd1c830e71d976cbdb16f569d
+sha256:731e5da6197ab36a70be97a3fc094e9b56958c2f6ec2c1386189c5817f28b249
+image=rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+proxy=nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+amd64 sha256:2d76159c2237e6ec64613c873471a1c1d3428574607fae1260682f2b36cb6ec2
+mc.bin version RELEASE.2025-08-13T08-35-41Z (commit-id=7394ce0dd2a80935aded936b09fa12cbb3cb8096)
+round 1 HTTP {200: 720, 412: 720}
+faults 27 replay checks 21
+benchmark 297 warmups 27
+fsync p95 ms N1 421.79
+fsync p95 ms A 507.56
+fsync p95 ms proxy 486.52
+A PASS successful PUT backends 1
+proxy PASS successful PUT backends 4
+round 2 HTTP {412: 720, 200: 720}
+faults 27 replay checks 21
+benchmark 297 warmups 27
+fsync p95 ms N1 420.99
+fsync p95 ms A 482.89
+fsync p95 ms proxy 484.8
+A PASS successful PUT backends 1
+proxy PASS successful PUT backends 4
+PASS W11 (52395585455, 1) 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 18 isolated runs
+52395585455 1 writes 1 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 113
+1 writes A rff-91bcdd015fc23d52
+1 writes N1 rff-103a40bb68a0a5ec
+contract Counter({200: 360, 412: 360})
+1 writes contract rff-60f51a546c8f42b9
+1 writes proxy rff-5c539ccef58dce19
+52395585455 1 faults 1 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 135
+replay 0
+1 faults faults rff-5a45ef94c72e0e0f
+gate Counter({412: 360, 200: 360})
+1 faults gate rff-7ac2297dc8650246
+52395585455 1 bench 1 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 185
+1 bench A rff-5efb814af3d861d1
+1 bench N1 rff-a8a68d2fbe9b473f
+1 bench proxy rff-0a467b4e62b85a5e
+52395585455 1 writes 2 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 113
+2 writes A rff-bff3604992b67539
+2 writes N1 rff-3335f2ee91b30072
+contract Counter({412: 360, 200: 360})
+2 writes contract rff-2572a2257a6b593e
+2 writes proxy rff-6bc03139bafb97f9
+52395585455 1 faults 2 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 131
+replay 0
+2 faults faults rff-7bdf2fea7f7edb8d
+gate Counter({412: 360, 200: 360})
+2 faults gate rff-82bf1ad0fab2e81f
+52395585455 1 bench 2 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 189
+2 bench A rff-69c8984243619199
+2 bench N1 rff-a4272bdd55060572
+2 bench proxy rff-a0f6c4132e724e65
+PASS reject archive
+PASS reject provenance
+PASS reject mixed attempts
+PASS reject missing race
+PASS reject duplicate sample
+PASS reject cleanup
+
+| Pair / 节点对 | 200 + 412 | 200 + 409 | GET | HEAD |
+| --- | ---: | ---: | ---: | ---: |
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
+Verified N1 rff-103a40bb68a0a5ec: 35 PASS lines
+Verified A rff-91bcdd015fc23d52: 36 PASS lines
+Verified proxy rff-5c539ccef58dce19: 36 PASS lines
+| Pair / 节点对 | 200 + 412 | 200 + 409 | GET | HEAD |
+| --- | ---: | ---: | ---: | ---: |
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
+Verified N1 rff-3335f2ee91b30072: 35 PASS lines
+Verified A rff-bff3604992b67539: 36 PASS lines
+Verified proxy rff-6bc03139bafb97f9: 36 PASS lines
+| Pair / 节点对 | 200 + 412 | 200 + 409 | GET | HEAD |
+| --- | ---: | ---: | ---: | ---: |
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
+| Case / 场景 | Runs | PUT attempted | Forwarded | Committed | errno | First GET max s | All GET max s |
+|---|---:|---:|---:|---:|---|---:|---:|
+| disconnect | 3 | 3 | 0 | 0 | 5 | 0.005 | 0.017 |
+| lost | 3 | 3 | 3 | 3 | 5 | 0.004 | 0.016 |
+| full | 3 | 0 | 0 | 0 | 28 | 0.005 | 0.016 |
+| revoke | 3 | 3 | 3 | 0 | 13 | 0.004 | 0.015 |
+| crash | 3 | 3 | 3 | 3 | 0 | 0.004 | 0.015 |
+| rename-before | 3 | 3 | 3 | 3 | 103 | 0.005 | 0.017 |
+| rename-race | 3 | 3 | 3 | 3 | 5 | 0.005 | 0.018 |
+| outage3 | 3 | 3 | 3 | 3 | 0 | 0.506 | 0.748 |
+| outage2 | 3 | 3 | 3 | 0 | 5 | 1.008 | 7.616 |
+| Pair / 节点对 | 200 + 412 | 200 + 409 | GET | HEAD |
+| --- | ---: | ---: | ---: | ---: |
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
+| Case / 场景 | Runs | PUT attempted | Forwarded | Committed | errno | First GET max s | All GET max s |
+|---|---:|---:|---:|---:|---|---:|---:|
+| disconnect | 3 | 3 | 0 | 0 | 5 | 0.004 | 0.016 |
+| lost | 3 | 3 | 3 | 3 | 5 | 0.004 | 0.013 |
+| full | 3 | 0 | 0 | 0 | 28 | 0.004 | 0.013 |
+| revoke | 3 | 3 | 3 | 0 | 13 | 0.005 | 0.019 |
+| crash | 3 | 3 | 3 | 3 | 0 | 0.004 | 0.013 |
+| rename-before | 3 | 3 | 3 | 3 | 103 | 0.004 | 0.014 |
+| rename-race | 3 | 3 | 3 | 3 | 5 | 0.004 | 0.014 |
+| outage3 | 3 | 3 | 3 | 3 | 0 | 0.806 | 1.014 |
+| outage2 | 3 | 3 | 3 | 0 | 5 | 0.607 | 7.105 |
+| Route | B | Open ms | p95 | Write ms | p95 | fsync ms | p95 | REQ | GET B | PUT B | HTTP B | Disk B | RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| N1 | 4096 | 2.4896 | 2.7939 | 0.6980 | 0.8473 | 7.2854 | 8.6882 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13608 |
+| N1 | 1048576 | 7.6038 | 8.1847 | 0.7463 | 0.9289 | 15.0482 | 17.8154 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 17044 |
+| N1 | 67108864 | 344.6898 | 361.9456 | 0.8568 | 1.2024 | 413.5873 | 421.7949 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67117056 | 83416 |
+| A | 4096 | 11.4677 | 19.8785 | 0.8046 | 1.6211 | 27.8168 | 34.8783 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13512 |
+| A | 1048576 | 19.2948 | 20.8916 | 0.7326 | 1.0192 | 40.6234 | 44.8013 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 18288 |
+| A | 67108864 | 741.7367 | 833.0201 | 0.8382 | 1.7690 | 457.7192 | 507.5551 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67117056 | 86108 |
+| proxy | 4096 | 11.6759 | 14.8390 | 0.7267 | 1.3407 | 29.1297 | 37.7429 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13548 |
+| proxy | 1048576 | 19.6978 | 25.6133 | 0.8167 | 2.8507 | 42.4948 | 64.2683 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 18444 |
+| proxy | 67108864 | 749.2295 | 791.7572 | 0.8006 | 1.7063 | 467.1162 | 486.5238 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67117056 | 86368 |
+| Route | B | Open ms | p95 | Write ms | p95 | fsync ms | p95 | REQ | GET B | PUT B | HTTP B | Disk B | RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| N1 | 4096 | 2.6566 | 3.1565 | 0.7230 | 2.7712 | 7.5535 | 9.5880 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13548 |
+| N1 | 1048576 | 7.0511 | 8.4269 | 0.7611 | 3.9229 | 15.4878 | 18.1515 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 17408 |
+| N1 | 67108864 | 347.5571 | 371.2554 | 0.8108 | 1.1881 | 412.7833 | 420.9895 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67121152 | 83580 |
+| A | 4096 | 12.0444 | 17.2841 | 0.7448 | 1.3800 | 28.7217 | 39.5174 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13604 |
+| A | 1048576 | 20.0166 | 21.2301 | 0.7650 | 1.7435 | 42.1450 | 48.3303 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 17904 |
+| A | 67108864 | 785.2469 | 813.1589 | 0.8000 | 1.2683 | 462.2459 | 482.8934 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67117056 | 85100 |
+| proxy | 4096 | 12.3474 | 18.2884 | 0.7779 | 0.9987 | 31.6308 | 39.6814 | 7.0 | 4096 | 4096 | 17384.0 | 12288 | 13632 |
+| proxy | 1048576 | 21.0469 | 32.2224 | 0.7887 | 1.3098 | 44.2550 | 62.7355 | 7.0 | 1048576 | 1048576 | 2106365.0 | 1056768 | 17712 |
+| proxy | 67108864 | 792.8628 | 830.6160 | 0.7701 | 1.6974 | 470.7625 | 484.8016 | 70.0 | 67108864 | 67108864 | 134318450.0 | 67117056 | 84756 |
+PASS W11 (52395585455, 1) 30bebb54e0ae188b77b3abebb7b5731e68eff901 40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0 18 isolated runs
