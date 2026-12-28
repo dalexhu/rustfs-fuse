@@ -5,7 +5,7 @@ use url::{Host, Url};
 #[derive(Parser)]
 #[command(
     version,
-    about = "Read-only RustFS client (development build, directory browsing only)"
+    about = "Read-only RustFS client for Linux (development build)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -14,7 +14,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check configuration or browse a read-only S3 directory tree on Linux.
+    /// Check configuration or mount an S3 bucket read-only on Linux.
     Mount(Mount),
 }
 
@@ -39,6 +39,9 @@ struct Mount {
     /// Mount in the foreground for directory and metadata access only.
     #[arg(long, conflicts_with_all=["check_config","check_s3"])]
     directories_only: bool,
+    /// Mount in the foreground with conditional, direct file reads.
+    #[arg(long, conflicts_with_all=["check_config","check_s3","directories_only"])]
+    read_only: bool,
 }
 
 impl Mount {
@@ -105,7 +108,7 @@ fn run() -> Result<(), &'static str> {
     });
     let Command::Mount(args) = cli.command;
     let endpoint = args.validate()?;
-    if args.check_s3 || args.directories_only {
+    if args.check_s3 || args.directories_only || args.read_only {
         tokio::runtime::Runtime::new()
             .map_err(|_| "runtime unavailable")?
             .block_on(async {
@@ -134,11 +137,16 @@ fn run() -> Result<(), &'static str> {
                 rx.await.map_err(|_| "S3 task aborted")?.map_err(
                     |_| "S3 LIST failed. Check credentials, endpoint and bucket access.",
                 )?;
-                if args.directories_only {
+                if args.directories_only || args.read_only {
                     #[cfg(target_os = "linux")]
-                    return rustfs_fuse::mount::serve(store, args.mountpoint, executor)
-                        .await
-                        .map_err(|_| "FUSE session failed");
+                    return rustfs_fuse::mount::serve(
+                        store,
+                        args.mountpoint,
+                        executor,
+                        args.read_only,
+                    )
+                    .await
+                    .map_err(|_| "FUSE session failed");
                     #[cfg(not(target_os = "linux"))]
                     return Err("Linux required");
                 }
@@ -151,7 +159,7 @@ fn run() -> Result<(), &'static str> {
         return Ok(());
     }
     if !args.check_config {
-        return Err("select --directories-only, --check-s3 or --check-config");
+        return Err("select --read-only, --directories-only, --check-s3 or --check-config");
     }
     println!("Local configuration valid. No S3 request or mount performed.");
     Ok(())

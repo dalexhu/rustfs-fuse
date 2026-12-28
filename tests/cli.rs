@@ -78,3 +78,17 @@ fn help() {
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("--check-config"));
 }
+
+#[test]
+fn mount_modes_are_mutually_exclusive() {
+    let dir = tempfile::tempdir().unwrap();
+    for mode in ["--directories-only", "--check-config", "--check-s3"] {
+        let out = check(
+            dir.path(),
+            "bucket",
+            "https://example.test",
+            &["--read-only", mode],
+        );
+        assert_eq!(out.status.code(), Some(2));
+    }
+}

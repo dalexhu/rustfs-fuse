@@ -25,6 +25,18 @@ writer = client("RUSTFS_ACCESS_KEY", "RUSTFS_SECRET_KEY")
 reader = client("READER", "READER_SECRET")
 
 
+if "changes" in sys.argv:
+    for key in ("same", "short", "deleted", "grow"):
+        writer.put_object(Bucket=bucket, Key=key, Body=b"a"*4096)
+    writer.put_object(Bucket=bucket, Key="zero", Body=b"")
+    sys.exit(0)
+
+if "mutate" in sys.argv:
+    for key, size in [("same",4096),("short",31),("grow",8192)]:
+        writer.put_object(Bucket=bucket, Key=key, Body=b"b"*size)
+    writer.delete_object(Bucket=bucket, Key="deleted")
+    sys.exit(0)
+
 if "replace" in sys.argv:
     for key, size in [("plain",65539), ("multi",5243213)]:
         writer.put_object(Bucket=bucket, Key=key, Body=b"z"*size)

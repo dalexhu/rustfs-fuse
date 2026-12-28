@@ -25,6 +25,7 @@ mod tests {
 
 pub mod directory;
 pub mod executor;
+pub mod file;
 pub mod inode;
 #[cfg(target_os = "linux")]
 pub mod mount;

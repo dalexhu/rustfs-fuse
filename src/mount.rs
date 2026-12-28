@@ -1,15 +1,16 @@
-//! Linux FUSE directory adapter. Each handle initializes its own snapshot at most once.
+//! Linux read-only FUSE adapter. Each handle initializes its own snapshot at most once.
 use crate::{
     directory::{Budget, DirectoryError, Snapshot},
     executor::{Executor, Failure},
+    file::{Files as OpenFiles, OpenError},
     inode::{Handles, Inodes},
     namespace::{Entry, Kind, LookupError},
     s3::S3Store,
     store::{ReadStore, StoreError},
 };
 use fuser::{
-    FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyDirectory, ReplyEmpty, ReplyEntry,
-    ReplyOpen, Request, Session,
+    FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyData, ReplyDirectory, ReplyEmpty,
+    ReplyEntry, ReplyOpen, Request, Session, consts::FOPEN_DIRECT_IO,
 };
 use std::{
     ffi::OsStr,
@@ -30,6 +31,8 @@ struct Files {
     nodes: Arc<Inodes>,
     dirs: Handles<OnceCell<Snapshot>>,
     budget: Budget,
+    files: Option<Arc<OpenFiles>>,
+    bytes: Arc<tokio::sync::Semaphore>,
     owner: (u32, u32),
 }
 fn errno(e: Failure) -> i32 {
@@ -216,12 +219,112 @@ impl Filesystem for Files {
             reply.error(libc::EBADF)
         }
     }
-    fn open(&mut self, _: &Request<'_>, _: u64, _: i32, reply: ReplyOpen) {
-        reply.error(libc::EOPNOTSUPP)
+
+    fn open(&mut self, _: &Request<'_>, ino: u64, flags: i32, reply: ReplyOpen) {
+        if flags & libc::O_ACCMODE != libc::O_RDONLY || flags & (libc::O_TRUNC | libc::O_CREAT) != 0
+        {
+            return reply.error(libc::EROFS);
+        }
+        let Some(files) = self.files.clone() else {
+            return reply.error(libc::EOPNOTSUPP);
+        };
+        let Some(node) = self.nodes.get(ino) else {
+            return reply.error(libc::ESTALE);
+        };
+        let store = self.store.clone();
+        self.executor.submit(
+            Instant::now() + Duration::from_secs(10),
+            move || {
+                let (files, node, store) = (files.clone(), node.clone(), store.clone());
+                async move {
+                    match files.open(&store, node, false).await {
+                        Err(OpenError::Store(e)) => Err(e),
+                        result => Ok(result),
+                    }
+                }
+            },
+            move |out| match out {
+                Ok(Ok(id)) => reply.opened(id, FOPEN_DIRECT_IO),
+                Ok(Err(OpenError::IsDirectory)) => reply.error(libc::EISDIR),
+                Ok(Err(OpenError::ReadOnly)) => reply.error(libc::EROFS),
+                Ok(Err(OpenError::Table(_))) => reply.error(libc::EMFILE),
+                Ok(Err(OpenError::Store(_))) => reply.error(libc::EIO),
+                Err(e) => reply.error(errno(e)),
+            },
+        );
+    }
+    fn read(
+        &mut self,
+        _: &Request<'_>,
+        ino: u64,
+        fh: u64,
+        offset: i64,
+        size: u32,
+        _: i32,
+        _: Option<u64>,
+        reply: ReplyData,
+    ) {
+        let Some(file) = self
+            .files
+            .as_ref()
+            .and_then(|files| files.get(fh, ino).ok())
+        else {
+            return reply.error(libc::EBADF);
+        };
+        if offset < 0 || u64::from(size) > crate::s3::MAX_READ {
+            return reply.error(libc::EINVAL);
+        }
+        let store = self.store.clone();
+        let bytes = self.bytes.clone();
+        self.executor.submit(
+            Instant::now() + Duration::from_secs(10),
+            move || {
+                let (file, store, bytes) = (file.clone(), store.clone(), bytes.clone());
+                async move {
+                    // Reserve both the wire buffer and the validated response through reply.
+                    let permit = bytes
+                        .acquire_many_owned(2 * size)
+                        .await
+                        .expect("private semaphore");
+                    let data = file.read(&store, offset as u64, size).await?;
+                    Ok((data, permit))
+                }
+            },
+            move |out| match out {
+                Ok((data, _permit)) => reply.data(&data),
+                Err(Failure::Store(StoreError::PreconditionFailed)) => reply.error(libc::ESTALE),
+                Err(e) => reply.error(errno(e)),
+            },
+        );
+    }
+    fn release(
+        &mut self,
+        _: &Request<'_>,
+        ino: u64,
+        fh: u64,
+        _: i32,
+        _: Option<u64>,
+        _: bool,
+        reply: ReplyEmpty,
+    ) {
+        if self
+            .files
+            .as_ref()
+            .is_some_and(|files| files.release(fh, ino).is_ok())
+        {
+            reply.ok()
+        } else {
+            reply.error(libc::EBADF)
+        }
     }
 }
 
-pub async fn serve(store: S3Store, mountpoint: PathBuf, executor: Executor) -> std::io::Result<()> {
+pub async fn serve(
+    store: S3Store,
+    mountpoint: PathBuf,
+    executor: Executor,
+    read_only: bool,
+) -> std::io::Result<()> {
     let executor = Arc::new(executor);
     let fs = Files {
         store,
@@ -229,6 +332,8 @@ pub async fn serve(store: S3Store, mountpoint: PathBuf, executor: Executor) -> s
         nodes: Arc::new(Inodes::new(100_000)),
         dirs: Handles::new(4096),
         budget: Budget::new(64 << 20),
+        files: read_only.then(|| Arc::new(OpenFiles::new(4096))),
+        bytes: Arc::new(tokio::sync::Semaphore::new(32 << 20)),
         // SAFETY: these functions read the calling process's effective IDs without arguments.
         owner: unsafe { (libc::geteuid(), libc::getegid()) },
     };

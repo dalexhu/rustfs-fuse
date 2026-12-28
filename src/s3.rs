@@ -180,13 +180,7 @@ impl ReadStore for S3Store {
             .filter(|&n| n < MAX_READ)
             .ok_or(StoreError::InvalidRange)?
             + 1;
-        if if_match.len() < 3
-            || !if_match.starts_with('"')
-            || !if_match.ends_with('"')
-            || !if_match[1..if_match.len() - 1]
-                .bytes()
-                .all(|c| c.is_ascii_graphic() && c != b'"')
-        {
+        if !crate::file::strong_tag(&if_match) {
             return Err(StoreError::InvalidRange);
         }
         let status = Status::default();

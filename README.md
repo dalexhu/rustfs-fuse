@@ -2,7 +2,7 @@
 
 An independent Rust project to mount an existing RustFS bucket as a local directory through the S3 API.
 
-**M3 development for v0.1.0** · Linux can browse a mounted bucket. Reading file contents is still under development. This project is unaffiliated with the RustFS maintainers.
+**M4 development for v0.1.0** · Browse directories and read objects through a Linux FUSE mount. This project is unaffiliated with the RustFS maintainers.
 
 The first release targets read-only Linux mounts. An object called `reports/2026/data.csv` should appear at `<mountpoint>/reports/2026/data.csv`. Existing S3 clients keep using the same objects. The client needs no server changes or external metadata database.
 
@@ -18,17 +18,17 @@ See the [v0.1.x roadmap and release criteria (中文)](docs/roadmap.zh-CN.md).
 
 ## 中文简介
 
-rustfs-fuse 计划通过标准 S3 API 将已有的 RustFS 桶挂载为本地目录。首版聚焦 Linux 只读访问，保留原始对象和路径。M3 已支持 Linux 目录浏览和属性查询，尚不支持通过挂载点读取文件内容。
+rustfs-fuse 计划通过标准 S3 API 将已有的 RustFS 桶挂载为本地目录。首版聚焦 Linux 只读访问，保留原始对象和路径。M4 支持 Linux 目录浏览、属性查询、顺序读取和随机读取，仍在开发中。
 
 [竞品技术调研](docs/research.zh-CN.md) · [架构设计](docs/architecture.zh-CN.md) · [v0.1.0 开发任务](docs/v0.1.0.zh-CN.md)
 
-## M3 directory mount (Linux)
+## Read-only mount (Linux)
 
 Use Rust 1.98.1, a C toolchain, CMake, FUSE 3, access to /dev/fuse and an empty directory. Set up the AWS SDK credential chain for a trusted endpoint with ListBucket and GetObject access. Replace the example endpoint and bucket. Keep the mount process running in the foreground.
 
 ```sh
 mkdir -p "$HOME/rustfs-view"
-cargo run --locked -- mount example-bucket "$HOME/rustfs-view" --endpoint https://storage.example.org --directories-only
+cargo run --locked -- mount example-bucket "$HOME/rustfs-view" --endpoint https://storage.example.org --read-only
 ```
 
 From a second terminal, inspect the directory and unmount it.
@@ -36,10 +36,16 @@ From a second terminal, inspect the directory and unmount it.
 ```sh
 ls -la "$HOME/rustfs-view"
 find "$HOME/rustfs-view" -maxdepth 2
+# Replace with the path to a file in your bucket.
+sha256sum "$HOME/rustfs-view/reports/2026/data.csv"
 fusermount3 -u "$HOME/rustfs-view"
 ```
 
-Each directory handle keeps a sorted snapshot of up to 50,000 children. A directory hides a file of the same name. File opens return EOPNOTSUPP in this mode. For an isolated test, build the lab image below and run `bash lab/s3.sh directory`. See [M3 validation](docs/m3.zh-CN.md).
+Each directory handle keeps a sorted snapshot of up to 50,000 children. A directory hides a file of the same name. Use `--directories-only` instead of `--read-only` to disable opening files. The two modes are mutually exclusive.
+
+Each file open binds its length and quoted ETag. A conditional range read that detects a changed or deleted object fails with ESTALE. Close and reopen to refresh. An old handle cannot discover growth by reading at the previous EOF. There is no cross-file snapshot or mmap guarantee.
+
+For isolated tests, build the lab image below. Run `bash lab/s3.sh directory` for the [directory checks](docs/m3.zh-CN.md) or `bash lab/s3.sh read` for [read, replacement and write protection checks](docs/m4.zh-CN.md). These scripts create disposable buckets and require a local Docker engine with FUSE access.
 
 ## M2 local configuration check
 

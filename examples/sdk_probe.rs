@@ -72,8 +72,24 @@ async fn main() {
         );
         println!("SDK path-style pagination, encoded key, implicit directory, missing key OK");
     }
+    let nodes = rustfs_fuse::inode::Inodes::new(8);
+    let files = rustfs_fuse::file::Files::new(4);
     for (key, length) in [("plain", 65539), ("multi", 5243213)] {
+        let entry = nodes
+            .root
+            .entry
+            .lookup(&client, key.as_bytes())
+            .await
+            .unwrap();
+        let node = nodes.intern(&nodes.root, entry).unwrap();
+        let fh = files.open(&client, node.clone(), false).await.unwrap();
+        let opened = files.get(fh, node.id).unwrap();
+        assert_eq!(opened.state.length, length);
+        files.release(fh, node.id).unwrap();
+        assert!(files.get(fh, node.id).is_err());
         let tag = fs::read_to_string(format!("/fixtures/{key}.etag")).unwrap();
+        assert_eq!(opened.state.etag != tag, stale);
+        println!("M4 {key} open/release, changed={stale}");
         assert!(tag.starts_with('"') && tag.ends_with('"'));
         if !stale {
             let meta = client.head(key).await.unwrap();

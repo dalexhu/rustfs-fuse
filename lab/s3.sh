@@ -39,7 +39,7 @@ POLICY
 mc admin policy create lab "$run" "$MC_CONFIG_DIR/read.json" >/dev/null
 mc admin policy attach lab "$run" --user "$READER" >/dev/null
 echo "run=$run"
-if [[ ${1:-} == sdk || ${1:-} == directory ]]; then
+if [[ ${1:-} == sdk || ${1:-} == directory || ${1:-} == read ]]; then
   volume=$(docker volume create)
   docker run --rm -v "$PWD/..:/source:ro" -v "$volume:/fixtures" local/rff-m1:dev sh -ec '
     mkdir /tmp/sdk && cd /tmp/sdk
@@ -80,6 +80,28 @@ if [[ ${1:-} == sdk || ${1:-} == directory ]]; then
         exec /fixtures/sdk_probe "$1"
       ' sh "$1"
   }
+  if [[ $1 == read ]]; then
+    seed sdk
+    seed changes
+    proxy=$(docker run -d --network "container:$server" -v "$volume:/counts" -v "$PWD/read.conf:/etc/nginx/nginx.conf:ro" nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce nginx -g 'daemon off;')
+    worker=$(docker run -d --device /dev/fuse --cap-add SYS_ADMIN -u tester \
+      --network "container:$server" -v "$volume:/fixtures:ro" -v "$PWD:/lab:ro" \
+      -e BUCKET -e READER -e READER_SECRET -e AWS_EC2_METADATA_DISABLED=true \
+      local/rff-m1:dev timeout 150 python3 -u /lab/read.py)
+    for i in {1..120}; do
+      if docker exec "$worker" test -f /tmp/opened 2>/dev/null; then
+        seed mutate
+        docker exec "$worker" touch /tmp/mutated
+        break
+      fi
+      if [[ $(docker inspect -f '{{.State.Running}}' "$worker") != true ]]; then break; fi
+      sleep 1
+    done
+    result=$(docker wait "$worker")
+    docker logs "$worker"
+    test "$result" = 0
+    exit 0
+  fi
   seed sdk
   reader current
   seed replace
