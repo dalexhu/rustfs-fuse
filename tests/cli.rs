@@ -92,3 +92,31 @@ fn mount_modes_are_mutually_exclusive() {
         assert_eq!(out.status.code(), Some(2));
     }
 }
+
+#[test]
+fn writable_requires_both_flags_and_excludes_other_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |extra: &[&str]| check(dir.path(), "bucket", "https://example.test", extra);
+    let rw = "--experimental-read-write";
+    assert_eq!(run(&[rw]).status.code(), Some(2));
+    assert_eq!(run(&["--staging-dir", "test"]).status.code(), Some(2));
+    for mode in [
+        "--check-config",
+        "--check-s3",
+        "--read-only",
+        "--directories-only",
+    ] {
+        assert_eq!(
+            run(&[rw, "--staging-dir", "test", mode]).status.code(),
+            Some(2)
+        );
+    }
+    for size in ["0", "4097"] {
+        assert_eq!(
+            run(&[rw, "--staging-dir", "test", "--staging-mib", size])
+                .status
+                .code(),
+            Some(2)
+        );
+    }
+}

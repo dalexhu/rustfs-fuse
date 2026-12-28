@@ -231,3 +231,86 @@ impl ReadStore for S3Store {
         })
     }
 }
+
+// Keep mutations outside ReadStore. All destinations require an explicit precondition.
+#[cfg(target_os = "linux")]
+impl S3Store {
+    pub(crate) async fn put_version(
+        &self,
+        key: &str,
+        tag: Option<&str>,
+        data: Vec<u8>,
+    ) -> Result<String> {
+        let request = self
+            .client
+            .put_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .body(data.into());
+        let request = match tag {
+            Some(t) if crate::file::strong_tag(t) => request.if_match(t),
+            None => request.if_none_match("*"),
+            _ => return Err(StoreError::InvalidResponse),
+        };
+        crate::lab_event("PUT");
+        request
+            .send()
+            .await
+            .map_err(error)?
+            .e_tag
+            .filter(|t| crate::file::strong_tag(t))
+            .ok_or(StoreError::InvalidResponse)
+    }
+    pub(crate) async fn delete_version(&self, key: &str, tag: &str) -> Result<()> {
+        if !crate::file::strong_tag(tag) {
+            return Err(StoreError::InvalidResponse);
+        }
+        self.client
+            .delete_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .if_match(tag)
+            .send()
+            .await
+            .map_err(error)?;
+        Ok(())
+    }
+    pub(crate) async fn plain_version(&self, key: &str, tag: &str, len: u64) -> Result<()> {
+        let head = self
+            .client
+            .head_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .if_match(tag)
+            .send()
+            .await
+            .map_err(error)?;
+        if head.e_tag() != Some(tag) || length(head.content_length())? != len {
+            return Err(StoreError::PreconditionFailed);
+        }
+        if head.metadata().is_some_and(|v| !v.is_empty())
+            || head.version_id().is_some()
+            || head.content_encoding().is_some()
+            || head.content_disposition().is_some()
+            || head.cache_control().is_some()
+            || head.server_side_encryption().is_some()
+            || head
+                .content_type()
+                .is_some_and(|v| v != "application/octet-stream")
+        {
+            return Err(StoreError::Service(501));
+        }
+        let tags = self
+            .client
+            .get_object_tagging()
+            .bucket(&self.bucket)
+            .key(key)
+            .send()
+            .await
+            .map_err(error)?;
+        if !tags.tag_set().is_empty() {
+            return Err(StoreError::Service(501));
+        }
+        Ok(())
+    }
+}

@@ -45,3 +45,6 @@ fn lab_event(operation: &'static str) {
         let _ = writeln!(std::io::stderr().lock(), "lab {operation}");
     }
 }
+
+#[cfg(target_os = "linux")]
+pub mod writeback;

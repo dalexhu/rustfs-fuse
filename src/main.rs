@@ -3,7 +3,7 @@ use std::{path::PathBuf, process::ExitCode};
 use url::{Host, Url};
 
 #[derive(Parser)]
-#[command(version, about = "Read-only RustFS client for Linux")]
+#[command(version, about = "RustFS client for Linux")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -11,7 +11,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check configuration or mount an S3 bucket read-only on Linux.
+    /// Check configuration or mount an S3 bucket on Linux.
     Mount(Mount),
 }
 
@@ -39,6 +39,15 @@ struct Mount {
     /// Mount in the foreground with conditional, direct file reads.
     #[arg(long, conflicts_with_all=["check_config","check_s3","directories_only"])]
     read_only: bool,
+    /// Experimental single-writer mode for disposable, plain objects only.
+    #[arg(long, requires="staging_dir", conflicts_with_all=["read_only","check_config","check_s3","directories_only"])]
+    experimental_read_write: bool,
+    /// New private local directory outside the mount. Failed edits are retained here.
+    #[arg(long, requires = "experimental_read_write")]
+    staging_dir: Option<PathBuf>,
+    /// Logical staging limit in MiB (default 256). Each object is limited to 64 MiB.
+    #[arg(long, requires="experimental_read_write", value_parser=clap::value_parser!(u64).range(1..=4096))]
+    staging_mib: Option<u64>,
 }
 
 impl Mount {
@@ -105,7 +114,7 @@ fn run() -> Result<(), &'static str> {
     });
     let Command::Mount(args) = cli.command;
     let endpoint = args.validate()?;
-    if args.check_s3 || args.directories_only || args.read_only {
+    if args.check_s3 || args.directories_only || args.read_only || args.experimental_read_write {
         tokio::runtime::Runtime::new()
             .map_err(|_| "runtime unavailable")?
             .block_on(async {
@@ -134,6 +143,23 @@ fn run() -> Result<(), &'static str> {
                 rx.await.map_err(|_| "S3 task aborted")?.map_err(
                     |_| "S3 LIST failed. Check credentials, endpoint and bucket access.",
                 )?;
+                if let Some(dir) = args.staging_dir {
+                    executor.shutdown().await;
+                    #[cfg(target_os = "linux")]
+                    return rustfs_fuse::writeback::serve(
+                        store,
+                        args.mountpoint,
+                        dir,
+                        args.staging_mib.unwrap_or(256) << 20,
+                    )
+                    .await
+                    .map_err(|e| {
+                        eprintln!("Experimental mount: {e}");
+                        "read-write session failed"
+                    });
+                    #[cfg(not(target_os = "linux"))]
+                    return Err("Linux required");
+                }
                 if args.directories_only || args.read_only {
                     #[cfg(target_os = "linux")]
                     return rustfs_fuse::mount::serve(

@@ -1,0 +1,633 @@
+//! Experimental single-session, bounded editor workspace. FUSE callbacks are
+//! serialized on a blocking thread. Do not share this namespace with other writers.
+mod fuse;
+use crate::{
+    namespace::component,
+    s3::{MAX_READ, S3Store},
+    store::{List, Range, ReadStore, StoreError},
+};
+use libc::{EBADF, EBUSY, EEXIST, EFBIG, EINVAL, EIO, EISDIR, ENOENT, ENOSPC, EOPNOTSUPP, ESTALE};
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    fs::{self, File, OpenOptions},
+    io,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{DirBuilderExt, FileExt, OpenOptionsExt},
+    },
+    path::PathBuf,
+    time::SystemTime,
+};
+use tokio::runtime::Handle;
+type Result<T> = std::result::Result<T, i32>;
+const FILE_LIMIT: u64 = 64 << 20;
+const MAX_NODES: u64 = 16384;
+const MAX_HANDLES: usize = 4096;
+fn local(e: io::Error) -> i32 {
+    e.raw_os_error().unwrap_or(EIO)
+}
+fn remote(e: StoreError) -> i32 {
+    match e {
+        StoreError::PreconditionFailed | StoreError::NotFound | StoreError::Service(409) => ESTALE,
+        StoreError::Forbidden => libc::EACCES,
+        StoreError::Timeout => libc::ETIMEDOUT,
+        StoreError::Service(501) => EOPNOTSUPP,
+        _ => EIO,
+    }
+}
+struct Node {
+    key: String,
+    dir: bool,
+    tag: Option<String>,
+    size: u64,
+    base_size: u64,
+    modified: SystemTime,
+    mode: u16,
+    file: Option<File>,
+    dirty: bool,
+    failed: Option<i32>,
+    linked: bool,
+}
+impl Node {
+    fn new(key: String, dir: bool) -> Self {
+        Self {
+            key,
+            dir,
+            tag: None,
+            size: 0,
+            base_size: 0,
+            modified: SystemTime::now(),
+            mode: if dir { 0o700 } else { 0o600 },
+            file: None,
+            dirty: false,
+            failed: None,
+            linked: true,
+        }
+    }
+    fn changed(&mut self, size: u64) {
+        self.size = size;
+        self.modified = SystemTime::now();
+        self.dirty = true;
+    }
+    fn staged(&self) -> Result<&File> {
+        self.file.as_ref().ok_or(EIO)
+    }
+}
+struct Open {
+    ino: u64,
+    write: bool,
+    read: bool,
+}
+struct Workspace {
+    store: S3Store,
+    rt: Handle,
+    root: PathBuf,
+    quota: u64,
+    paths: BTreeMap<String, u64>,
+    nodes: BTreeMap<u64, Node>,
+    handles: BTreeMap<u64, Open>,
+    next: u64,
+    cleanup_failed: bool,
+}
+impl Workspace {
+    fn id(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+    fn insert(&mut self, n: Node) -> Result<u64> {
+        if self.nodes.len() >= MAX_NODES as usize {
+            return Err(ENOSPC);
+        }
+        let id = self.id();
+        self.paths.insert(n.key.clone(), id);
+        self.nodes.insert(id, n);
+        Ok(id)
+    }
+    fn node(&self, id: u64) -> Result<&Node> {
+        self.nodes.get(&id).ok_or(ENOENT)
+    }
+    fn edit(&mut self, id: u64) -> Result<&mut Node> {
+        self.nodes.get_mut(&id).ok_or(ENOENT)
+    }
+    fn child(&self, parent: u64, name: &OsStr) -> Result<String> {
+        let p = self.node(parent)?;
+        if !p.dir {
+            return Err(libc::ENOTDIR);
+        }
+        let name = component(name.as_bytes()).map_err(|_| EINVAL)?;
+        let key = if parent == 1 {
+            name.into()
+        } else {
+            format!("{}/{name}", p.key)
+        };
+        if key.len() > 1024 {
+            return Err(libc::ENAMETOOLONG);
+        }
+        Ok(key)
+    }
+    // Freeze the initial namespace and ETags. Never silently adopt a newer
+    // destination between the editor's first read and its later save.
+    async fn load(&mut self) -> Result<()> {
+        self.insert(Node::new(String::new(), true))?;
+        let mut token = None;
+        for _ in 0..128 {
+            let page = self
+                .store
+                .list(List {
+                    prefix: String::new(),
+                    delimiter: None,
+                    limit: 1000,
+                    token,
+                })
+                .await
+                .map_err(remote)?;
+            for obj in page.objects {
+                let mut path = String::new();
+                let mut parts = obj
+                    .key
+                    .strip_suffix('/')
+                    .unwrap_or(&obj.key)
+                    .split('/')
+                    .peekable();
+                while let Some(part) = parts.next() {
+                    component(part.as_bytes()).map_err(|_| EINVAL)?;
+                    if !path.is_empty() {
+                        path.push('/')
+                    }
+                    path.push_str(part);
+                    let dir = parts.peek().is_some() || obj.key.ends_with('/');
+                    if let Some(id) = self.paths.get(&path) {
+                        if !dir || !self.node(*id)?.dir {
+                            return Err(EEXIST);
+                        }
+                        continue;
+                    }
+                    let mut node = Node::new(path.clone(), dir);
+                    if !dir {
+                        node.tag = Some(
+                            obj.etag
+                                .clone()
+                                .filter(|s| crate::file::strong_tag(s))
+                                .ok_or(EIO)?,
+                        );
+                        node.size = obj.length;
+                        node.base_size = obj.length;
+                        if let Some(t) = obj.modified {
+                            node.modified = t
+                        }
+                    }
+                    self.insert(node)?;
+                }
+            }
+            if !page.truncated {
+                return Ok(());
+            }
+            token = page.next_token;
+        }
+        Err(ENOSPC)
+    }
+    fn disk(&self, id: u64) -> PathBuf {
+        self.root.join(format!("{id}.data"))
+    }
+    fn capacity(&self, id: u64, size: u64) -> Result<()> {
+        if size > FILE_LIMIT {
+            return Err(EFBIG);
+        }
+        let used: u64 = self
+            .nodes
+            .iter()
+            .filter(|(k, n)| **k != id && n.file.is_some())
+            .map(|(_, n)| n.size)
+            .sum();
+        if size > self.quota.saturating_sub(used) {
+            return Err(ENOSPC);
+        }
+        Ok(())
+    }
+    fn plain(&self, id: u64) -> Result<()> {
+        let n = self.node(id)?;
+        if let Some(tag) = &n.tag {
+            self.rt
+                .block_on(self.store.plain_version(&n.key, tag, n.base_size))
+                .map_err(remote)?;
+        }
+        Ok(())
+    }
+    fn stage(&mut self, id: u64) -> Result<()> {
+        let n = self.node(id)?;
+        if n.dir {
+            return Err(EISDIR);
+        }
+        if n.file.is_some() {
+            return Ok(());
+        }
+        self.capacity(id, n.size)?;
+        self.plain(id)?;
+        let path = self.disk(id);
+        let f = OpenOptions::new()
+            .create_new(true)
+            .mode(0o600)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .map_err(local)?;
+        let result = (|| {
+            for start in (0..n.size).step_by(MAX_READ as usize) {
+                let end = (start + MAX_READ).min(n.size) - 1;
+                let r = self
+                    .rt
+                    .block_on(self.store.range(Range {
+                        key: n.key.clone(),
+                        if_match: n.tag.clone().ok_or(EIO)?,
+                        start,
+                        end_inclusive: end,
+                    }))
+                    .map_err(remote)?;
+                if r.content_range != Some(format!("bytes {start}-{end}/{}", n.size)) {
+                    return Err(ESTALE);
+                }
+                f.write_all_at(&r.body, start).map_err(local)?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let _ = fs::remove_file(path);
+            return Err(e);
+        }
+        self.edit(id)?.file = Some(f);
+        Ok(())
+    }
+    fn writer(&self, id: u64) -> bool {
+        self.handles.values().any(|h| h.ino == id && h.write)
+    }
+    fn handle(&self, id: u64, fh: u64) -> Result<&Open> {
+        self.handles.get(&fh).filter(|h| h.ino == id).ok_or(EBADF)
+    }
+    fn acquire(&mut self, id: u64, flags: i32) -> Result<u64> {
+        if self.handles.len() >= MAX_HANDLES {
+            return Err(libc::EMFILE);
+        }
+        let write = flags & libc::O_ACCMODE != libc::O_RDONLY;
+        if write && self.writer(id) {
+            return Err(EBUSY);
+        }
+        if !self.node(id)?.linked {
+            return Err(ESTALE);
+        }
+        if write && let Some(e) = self.node(id)?.failed {
+            return Err(e);
+        }
+        self.stage(id)?;
+        if flags & libc::O_TRUNC != 0 {
+            if !write {
+                return Err(libc::EACCES);
+            }
+            self.resize(id, 0)?;
+        }
+        let fh = self.id();
+        self.handles.insert(
+            fh,
+            Open {
+                ino: id,
+                write,
+                read: flags & libc::O_ACCMODE != libc::O_WRONLY,
+            },
+        );
+        Ok(fh)
+    }
+    // Once part of an edit failed, never publish the truncated prefix on close.
+    fn check_edit<T>(&mut self, id: u64, result: Result<T>) -> Result<T> {
+        if let Err(e) = &result
+            && let Some(n) = self.nodes.get_mut(&id)
+            && n.dirty
+        {
+            n.failed.get_or_insert(*e);
+        }
+        result
+    }
+    fn resize(&mut self, id: u64, size: u64) -> Result<()> {
+        self.capacity(id, size)?;
+        self.stage(id)?;
+        let n = self.edit(id)?;
+        if let Some(e) = n.failed {
+            return Err(e);
+        }
+        n.staged()?.set_len(size).map_err(local)?;
+        n.changed(size);
+        Ok(())
+    }
+    fn write_at(&mut self, id: u64, fh: u64, offset: u64, data: &[u8]) -> Result<u32> {
+        if !self.handle(id, fh)?.write {
+            return Err(EBADF);
+        }
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let end = offset.checked_add(data.len() as u64).ok_or(EFBIG)?;
+        self.capacity(id, end.max(self.node(id)?.size))?;
+        let n = self.edit(id)?;
+        if let Some(e) = n.failed {
+            return Err(e);
+        }
+        let len = n.staged()?.write_at(data, offset).map_err(local)?;
+        if len != data.len() {
+            n.changed(n.size.max(offset + len as u64));
+            return Err(ENOSPC);
+        }
+        n.changed(n.size.max(offset + len as u64));
+        Ok(len as u32)
+    }
+    fn publish(&self, id: u64, key: &str, tag: Option<&str>) -> Result<String> {
+        let n = self.node(id)?;
+        let f = n.staged()?;
+        f.sync_all().map_err(local)?;
+        let mut data = vec![0; n.size as usize];
+        f.read_exact_at(&mut data, 0).map_err(local)?;
+        let prefix = format!("{key}/");
+        self.rt
+            .block_on(async {
+                let page = self
+                    .store
+                    .list(List {
+                        prefix,
+                        delimiter: None,
+                        limit: 1,
+                        token: None,
+                    })
+                    .await?;
+                if !page.objects.is_empty() || page.truncated {
+                    return Err(StoreError::PreconditionFailed);
+                }
+                self.store.put_version(key, tag, data).await
+            })
+            .map_err(remote)
+    }
+    fn commit(&mut self, id: u64) -> Result<()> {
+        let n = self.node(id)?;
+        if let Some(e) = n.failed {
+            return Err(e);
+        }
+        if !n.dirty {
+            return Ok(());
+        }
+        let result = self
+            .plain(id)
+            .and_then(|_| self.publish(id, &n.key, n.tag.as_deref()));
+        let n = self.edit(id)?;
+        match result {
+            Ok(tag) => {
+                n.tag = Some(tag);
+                n.base_size = n.size;
+                n.dirty = false;
+                Ok(())
+            }
+            Err(e) => {
+                n.failed = Some(e);
+                Err(e)
+            }
+        }
+    }
+    fn sync(&mut self, id: u64, fh: u64) -> Result<()> {
+        if self.handle(id, fh)?.write {
+            self.commit(id)
+        } else {
+            Ok(())
+        }
+    }
+    fn retain_name(&self, id: u64) {
+        if let Some(n) = self.nodes.get(&id)
+            && n.dirty
+        {
+            // Raw key bytes, never a filesystem path. This is for manual export only.
+            if let Ok(mut f) = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(self.root.join(format!("{id}.key")))
+            {
+                use std::io::Write;
+                let _ = f.write_all(n.key.as_bytes()).and_then(|_| f.sync_all());
+            }
+        }
+    }
+    fn discard(&mut self, id: u64) {
+        if self.handles.values().any(|h| h.ino == id) {
+            return;
+        }
+        if let Some(n) = self.nodes.get_mut(&id)
+            && !n.dirty
+            && n.failed.is_none()
+        {
+            if n.file.take().is_some() {
+                let _ = fs::remove_file(self.disk(id));
+            }
+            if !self.nodes[&id].linked {
+                self.nodes.remove(&id);
+            }
+        }
+    }
+    fn remove(&mut self, key: &str) -> Result<()> {
+        let id = *self.paths.get(key).ok_or(ENOENT)?;
+        let n = self.node(id)?;
+        if n.dir {
+            return Err(EISDIR);
+        }
+        if self.writer(id) || n.dirty || n.failed.is_some() {
+            return Err(EBUSY);
+        }
+        self.plain(id)?;
+        let tag = n.tag.as_ref().ok_or(EIO)?;
+        self.rt
+            .block_on(self.store.delete_version(key, tag))
+            .map_err(remote)?;
+        self.paths.remove(key);
+        self.edit(id)?.linked = false;
+        self.discard(id);
+        Ok(())
+    }
+    fn replace(&mut self, from: String, to: String, flags: u32) -> Result<()> {
+        if flags & !libc::RENAME_NOREPLACE != 0 {
+            return Err(EOPNOTSUPP);
+        }
+        let id = *self.paths.get(&from).ok_or(ENOENT)?;
+        if self.node(id)?.dir {
+            return Err(EISDIR);
+        }
+        if from == to {
+            return Ok(());
+        }
+        let dest = self.paths.get(&to).copied();
+        if let Some(d) = dest {
+            if flags != 0 {
+                return Err(EEXIST);
+            }
+            let old = self.node(d)?;
+            if old.dir {
+                return Err(EISDIR);
+            }
+            if old.dirty || old.failed.is_some() || self.writer(d) {
+                return Err(EBUSY);
+            }
+            self.plain(d)?;
+        }
+        if self.writer(id) || self.node(id)?.dirty || self.node(id)?.failed.is_some() {
+            return Err(EBUSY);
+        }
+        self.plain(id)?;
+        self.stage(id)?;
+        let src = self.node(id)?.tag.clone().ok_or(EIO)?;
+        let tag = dest.and_then(|d| self.nodes[&d].tag.as_deref());
+        // The single-key PUT is the commit point. Never delete a changed source.
+        let new = match self.publish(id, &to, tag) {
+            Ok(new) => new,
+            Err(e) => {
+                self.discard(id);
+                return Err(e);
+            }
+        };
+        if let Some(d) = dest {
+            self.edit(d)?.linked = false;
+            self.discard(d);
+        }
+        self.paths.remove(&from);
+        self.paths.insert(to.clone(), id);
+        let n = self.edit(id)?;
+        n.key = to;
+        n.tag = Some(new);
+        n.base_size = n.size;
+        self.discard(id);
+        if let Err(e) = self.rt.block_on(self.store.delete_version(&from, &src)) {
+            self.cleanup_failed = true;
+            eprintln!(
+                "Destination committed, source cleanup failed. Inspect the bucket before remounting."
+            );
+            return Err(remote(e));
+        }
+        Ok(())
+    }
+}
+pub async fn serve(store: S3Store, mount: PathBuf, stage: PathBuf, quota: u64) -> io::Result<()> {
+    use fuser::{MountOption, Session};
+    use tokio::signal::unix::{SignalKind, signal};
+    let parent = stage
+        .parent()
+        .filter(|v| !v.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."))
+        .canonicalize()?;
+    if parent.starts_with(mount.canonicalize()?) {
+        return Err(io::Error::other("staging inside mount"));
+    }
+    let root = parent.join(
+        stage
+            .file_name()
+            .ok_or_else(|| io::Error::other("invalid staging path"))?,
+    );
+    let mut workspace = Workspace {
+        store,
+        rt: Handle::current(),
+        root: root.clone(),
+        quota,
+        paths: BTreeMap::new(),
+        nodes: BTreeMap::new(),
+        handles: BTreeMap::new(),
+        next: 0,
+        cleanup_failed: false,
+    };
+    workspace
+        .load()
+        .await
+        .map_err(io::Error::from_raw_os_error)?;
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut session = Session::new(
+        workspace,
+        mount,
+        &[
+            MountOption::RW,
+            MountOption::NoDev,
+            MountOption::NoSuid,
+            MountOption::NoExec,
+            MountOption::DefaultPermissions,
+        ],
+    )?;
+    let mut unmount = session.unmount_callable();
+    let mut runner = tokio::task::spawn_blocking(move || session.run());
+    tokio::select! {
+        result=&mut runner=>result??,
+        _=async{tokio::select!{_=interrupt.recv()=>(),_=terminate.recv()=>()}}=>{unmount.unmount()?;runner.await??;}
+    }
+    fs::remove_dir(root)
+        .map_err(|_| io::Error::other("staged files remain, inspect the staging directory"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    async fn workspace(dir: &tempfile::TempDir) -> Workspace {
+        let endpoint = url::Url::parse("http://127.0.0.1:1").unwrap();
+        // Empty namespace, local operations only. No SDK request is required.
+        let store = S3Store::connect("fixture".into(), "us-east-1".into(), &endpoint).await;
+        let mut ws = Workspace {
+            store,
+            rt: Handle::current(),
+            root: dir.path().to_owned(),
+            quota: 32,
+            paths: BTreeMap::new(),
+            nodes: BTreeMap::new(),
+            handles: BTreeMap::new(),
+            next: 0,
+            cleanup_failed: false,
+        };
+        ws.insert(Node::new(String::new(), true)).unwrap();
+        ws
+    }
+    #[tokio::test]
+    async fn exclusive_truncate_and_offsets() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(&dir).await;
+        let id = ws.insert(Node::new("a".into(), false)).unwrap();
+        let fh = ws.acquire(id, libc::O_RDWR).unwrap();
+        assert_eq!(ws.write_at(id, fh, 4, b"abc"), Ok(3));
+        assert_eq!(ws.acquire(id, libc::O_TRUNC | libc::O_WRONLY), Err(EBUSY));
+        assert_eq!(ws.write_at(id, fh, 5, b"X"), Ok(1));
+        assert_eq!(fs::read(ws.disk(id)).unwrap(), b"\0\0\0\0aXc");
+        assert_eq!(
+            fs::metadata(ws.disk(id)).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let reader = ws.acquire(id, libc::O_RDONLY).unwrap();
+        assert_eq!(ws.write_at(id, reader, 0, b"x"), Err(EBADF));
+        assert_eq!(ws.write_at(id, fh, u64::MAX, b"x"), Err(EFBIG));
+        ws.resize(id, 4).unwrap();
+        assert_eq!(ws.node(id).unwrap().size, 4);
+    }
+    #[tokio::test]
+    async fn aggregate_limit_and_failed_edit_never_publish() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(&dir).await;
+        let a = ws.insert(Node::new("a".into(), false)).unwrap();
+        let b = ws.insert(Node::new("b".into(), false)).unwrap();
+        ws.resize(a, 24).unwrap();
+        let fh = ws.acquire(b, libc::O_RDWR).unwrap();
+        ws.write_at(b, fh, 0, b"partial").unwrap();
+        let result = ws.write_at(b, fh, 8, b"x");
+        assert_eq!(ws.check_edit(b, result), Err(ENOSPC));
+        assert_eq!(ws.sync(b, fh), Err(ENOSPC));
+        assert_eq!(ws.sync(b, fh), Err(ENOSPC));
+        assert_eq!(ws.sync(a, fh), Err(EBADF));
+        ws.handles.remove(&fh);
+        ws.discard(b);
+        assert_eq!(fs::read(ws.disk(b)).unwrap(), b"partial");
+        assert_eq!(ws.capacity(a, FILE_LIMIT + 1), Err(EFBIG));
+    }
+    #[test]
+    fn map_conflicts_and_permissions() {
+        assert_eq!(remote(StoreError::Service(409)), ESTALE);
+        assert_eq!(remote(StoreError::PreconditionFailed), ESTALE);
+        assert_eq!(remote(StoreError::Forbidden), libc::EACCES);
+        assert_eq!(remote(StoreError::Timeout), libc::ETIMEDOUT);
+    }
+}

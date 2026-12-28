@@ -6,6 +6,22 @@ An independent Rust project to mount an existing RustFS bucket as a local direct
 
 The first release targets read-only Linux mounts. An object called `reports/2026/data.csv` should appear at `<mountpoint>/reports/2026/data.csv`. Existing S3 clients keep using the same objects. The client needs no server changes or external metadata database.
 
+## Experimental editor saves (source builds only)
+
+The [W02/W03 lab and verification report](docs/w02-w03/README.md) covers the Linux Rust prototype. Use only a disposable single-node RustFS bucket with plain objects and one writer. This mode can overwrite and delete objects. Crash recovery and atomic cross-key rename are unavailable. The v0.1.0 release stays read-only.
+
+After building from source, configure the SDK credentials for the disposable bucket and set `TEST_BUCKET` and `RUSTFS_ENDPOINT` (HTTPS). Choose an empty mountpoint and a new staging path in a trusted local directory.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/mnt"
+target/release/rustfs-fuse mount "$TEST_BUCKET" "$work/mnt" \
+  --endpoint "$RUSTFS_ENDPOINT" --experimental-read-write \
+  --staging-dir "$work/stage" --staging-mib 256
+```
+
+Use `fusermount3 -u` on that mountpoint from another terminal. Inspect any remaining staging files before restarting. Files are limited to 64 MiB and rewritten in full.
+
 ## First release
 
 - Browse nested directories, including paginated listings and empty directory markers.

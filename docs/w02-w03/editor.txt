@@ -1,0 +1,10 @@
+PASS Vim backupcopy yes
+PASS Vim backupcopy no
+PASS sed -i and old descriptor
+PASS writer exclusion, local visibility, hole, sync, dup, limits
+PASS truncate, create, empty, unlink, cp, range boundary
+PASS 128 random writes and four byte-for-byte checkpoint reads
+PASS remount
+PASS partial edit never committed after quota failure
+PASS stale overwrite, delete, rename and conditional create
+PASS retained staged conflicts, nonzero shutdown
