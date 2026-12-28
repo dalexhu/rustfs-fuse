@@ -12,6 +12,24 @@ async fn main() {
     .await;
     let stale = env::args().nth(1).as_deref() == Some("stale");
     if !stale {
+        use rustfs_fuse::namespace::{Entry, Kind};
+        let root = Entry::root(std::time::SystemTime::now());
+        let dir = root.lookup(&client, b"a").await.unwrap();
+        assert_eq!(dir.kind(), Kind::Directory);
+        assert_eq!(dir.lookup(&client, b"b").await.unwrap().length, 1);
+        assert_eq!(
+            root.lookup(&client, b"empty").await.unwrap().kind(),
+            Kind::Directory
+        );
+        assert_eq!(
+            root.lookup(&client, "中文 空格+%2F".as_bytes())
+                .await
+                .unwrap()
+                .length,
+            1
+        );
+        println!("M3 directory precedence, nested lookup, marker and encoded key OK");
+
         let mut token = None;
         let mut seen = HashSet::new();
         let mut names = vec![];

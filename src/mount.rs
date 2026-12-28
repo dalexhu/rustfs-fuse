@@ -1,0 +1,267 @@
+//! Linux FUSE directory adapter. Each handle initializes its own snapshot at most once.
+use crate::{
+    directory::{Budget, DirectoryError, Snapshot},
+    executor::{Executor, Failure},
+    inode::{Handles, Inodes},
+    namespace::{Entry, Kind, LookupError},
+    s3::S3Store,
+    store::{ReadStore, StoreError},
+};
+use fuser::{
+    FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyDirectory, ReplyEmpty, ReplyEntry,
+    ReplyOpen, Request, Session,
+};
+use std::{
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, UNIX_EPOCH},
+};
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    sync::OnceCell,
+    time::Instant,
+};
+
+struct Files {
+    store: S3Store,
+    executor: Arc<Executor>,
+    nodes: Arc<Inodes>,
+    dirs: Handles<OnceCell<Snapshot>>,
+    budget: Budget,
+    owner: (u32, u32),
+}
+fn errno(e: Failure) -> i32 {
+    match e {
+        Failure::Busy | Failure::Store(StoreError::Throttled) => libc::EAGAIN,
+        Failure::Store(StoreError::NotFound) => libc::ENOENT,
+        Failure::Store(StoreError::Forbidden) => libc::EACCES,
+        Failure::Store(StoreError::Timeout) => libc::ETIMEDOUT,
+        Failure::Cancelled => libc::EINTR,
+        _ => libc::EIO,
+    }
+}
+fn kind(k: Kind) -> FileType {
+    match k {
+        Kind::Directory => FileType::Directory,
+        Kind::File => FileType::RegularFile,
+    }
+}
+fn attr(id: u64, e: &Entry, (uid, gid): (u32, u32)) -> FileAttr {
+    FileAttr {
+        ino: id,
+        size: e.length,
+        blocks: e.length.div_ceil(512),
+        atime: e.modified,
+        mtime: e.modified,
+        ctime: e.modified,
+        crtime: UNIX_EPOCH,
+        kind: kind(e.kind()),
+        perm: e.mode(),
+        nlink: if e.kind() == Kind::Directory { 2 } else { 1 },
+        uid,
+        gid,
+        rdev: 0,
+        blksize: 4096,
+        flags: 0,
+    }
+}
+fn fill(snapshot: &Snapshot, offset: i64, mut reply: ReplyDirectory) {
+    if snapshot
+        .emit(offset, |row, cookie| {
+            reply.add(row.ino, cookie, kind(row.kind), &row.name)
+        })
+        .is_ok()
+    {
+        reply.ok()
+    } else {
+        reply.error(libc::EINVAL)
+    }
+}
+impl Filesystem for Files {
+    fn lookup(&mut self, _: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEntry) {
+        let Some(parent) = self.nodes.get(parent) else {
+            return reply.error(libc::ESTALE);
+        };
+        let nodes = self.nodes.clone();
+        let owner = self.owner;
+        let name = name.as_bytes().to_vec();
+        let store = self.store.clone();
+        let dir = parent.clone();
+        self.executor.submit(
+            Instant::now() + Duration::from_secs(10),
+            move || {
+                let (store, name, dir) = (store.clone(), name.clone(), dir.clone());
+                async move {
+                    match dir.entry.lookup(&store, &name).await {
+                        Err(LookupError::Store(e)) => Err(e),
+                        r => Ok(r),
+                    }
+                }
+            },
+            move |out| match out {
+                Err(e) => reply.error(errno(e)),
+                Ok(Err(LookupError::NameTooLong)) => reply.error(libc::ENAMETOOLONG),
+                Ok(Err(LookupError::NotDirectory)) => reply.error(libc::ENOTDIR),
+                Ok(Err(_)) => reply.error(libc::EINVAL),
+                Ok(Ok(entry)) => {
+                    let Ok(node) = nodes.intern(&parent, entry.clone()) else {
+                        return reply.error(libc::ENOMEM);
+                    };
+                    nodes.remember(&node);
+                    reply.entry(&Duration::ZERO, &attr(node.id, &entry, owner), 0)
+                }
+            },
+        );
+    }
+    fn forget(&mut self, _: &Request<'_>, ino: u64, n: u64) {
+        self.nodes.forget(ino, n)
+    }
+    fn getattr(&mut self, _: &Request<'_>, ino: u64, _: Option<u64>, reply: ReplyAttr) {
+        let Some(node) = self.nodes.get(ino) else {
+            return reply.error(libc::ESTALE);
+        };
+        let owner = self.owner;
+        if node.entry.kind() == Kind::Directory {
+            return reply.attr(&Duration::ZERO, &attr(ino, &node.entry, owner));
+        }
+        let store = self.store.clone();
+        let key = node.entry.key().to_owned();
+        self.executor.submit(
+            Instant::now() + Duration::from_secs(10),
+            move || {
+                let (store, key) = (store.clone(), key.clone());
+                async move { store.head(&key).await }
+            },
+            move |out| match out {
+                Err(e) => reply.error(errno(e)),
+                Ok(meta) => {
+                    let mut current = node.entry.clone();
+                    current.length = meta.length;
+                    if let Some(mtime) = meta.modified {
+                        current.modified = mtime
+                    }
+                    reply.attr(&Duration::ZERO, &attr(ino, &current, owner))
+                }
+            },
+        );
+    }
+    fn opendir(&mut self, _: &Request<'_>, ino: u64, _: i32, reply: ReplyOpen) {
+        let Some(node) = self.nodes.get(ino) else {
+            return reply.error(libc::ESTALE);
+        };
+        if node.entry.kind() != Kind::Directory {
+            return reply.error(libc::ENOTDIR);
+        }
+        match self.dirs.open(node, OnceCell::new()) {
+            Ok(id) => reply.opened(id, 0),
+            Err(_) => reply.error(libc::EMFILE),
+        }
+    }
+    fn readdir(&mut self, _: &Request<'_>, ino: u64, fh: u64, offset: i64, reply: ReplyDirectory) {
+        let Ok(handle) = self.dirs.get(fh, ino) else {
+            return reply.error(libc::EBADF);
+        };
+        if let Some(snap) = handle.state.get() {
+            return fill(snap, offset, reply);
+        }
+        let nodes = self.nodes.clone();
+        let store = self.store.clone();
+        let budget = self.budget.clone();
+        self.executor.submit(
+            Instant::now() + Duration::from_secs(60),
+            move || {
+                let (nodes, store, budget, handle) =
+                    (nodes.clone(), store.clone(), budget.clone(), handle.clone());
+                async move {
+                    let result = handle
+                        .state
+                        .get_or_try_init(|| async {
+                            let snap =
+                                Snapshot::build(&store, &nodes, &handle.node, budget, 1000, 50000)
+                                    .await?;
+                            if snap.skipped + snap.conflicts > 0 {
+                                eprintln!(
+                                    "Directory snapshot skipped={} conflicts={}",
+                                    snap.skipped, snap.conflicts
+                                )
+                            }
+                            Ok::<_, DirectoryError>(snap)
+                        })
+                        .await;
+                    match result {
+                        Ok(_) => Ok(Ok(handle)),
+                        Err(DirectoryError::Store(e)) => Err(e),
+                        Err(e) => Ok(Err(e)),
+                    }
+                }
+            },
+            move |out| match out {
+                Err(e) => reply.error(errno(e)),
+                Ok(Err(DirectoryError::TooMany)) => reply.error(libc::EOVERFLOW),
+                Ok(Err(_)) => reply.error(libc::ENOMEM),
+                Ok(Ok(handle)) => fill(
+                    handle.state.get().expect("snapshot initialized"),
+                    offset,
+                    reply,
+                ),
+            },
+        );
+    }
+    fn releasedir(&mut self, _: &Request<'_>, ino: u64, fh: u64, _: i32, reply: ReplyEmpty) {
+        if self.dirs.release(fh, ino).is_ok() {
+            reply.ok()
+        } else {
+            reply.error(libc::EBADF)
+        }
+    }
+    fn open(&mut self, _: &Request<'_>, _: u64, _: i32, reply: ReplyOpen) {
+        reply.error(libc::EOPNOTSUPP)
+    }
+}
+
+pub async fn serve(store: S3Store, mountpoint: PathBuf, executor: Executor) -> std::io::Result<()> {
+    let executor = Arc::new(executor);
+    let fs = Files {
+        store,
+        executor: executor.clone(),
+        nodes: Arc::new(Inodes::new(100_000)),
+        dirs: Handles::new(4096),
+        budget: Budget::new(64 << 20),
+        // SAFETY: these functions read the calling process's effective IDs without arguments.
+        owner: unsafe { (libc::geteuid(), libc::getegid()) },
+    };
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut session = Session::new(
+        fs,
+        mountpoint,
+        &[
+            MountOption::RO,
+            MountOption::NoDev,
+            MountOption::NoSuid,
+            MountOption::NoExec,
+            MountOption::DefaultPermissions,
+        ],
+    )?;
+    let mut unmount = session.unmount_callable();
+    let mut runner = tokio::task::spawn_blocking(move || session.run());
+    let stop = async {
+        tokio::select! {
+            _ = interrupt.recv() => (),
+            _ = terminate.recv() => (),
+        }
+    };
+    let result = tokio::select! {
+        result = &mut runner => result,
+        _ = stop => {
+            unmount.unmount()?;
+            runner.await
+        }
+    };
+    if let Ok(executor) = Arc::try_unwrap(executor) {
+        executor.shutdown().await;
+    }
+    result?
+}

@@ -23,6 +23,11 @@ mod tests {
     }
 }
 
+pub mod directory;
 pub mod executor;
+pub mod inode;
+#[cfg(target_os = "linux")]
+pub mod mount;
+pub mod namespace;
 pub mod s3;
 pub mod store;

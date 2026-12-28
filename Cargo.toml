@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 fuser = { version = "=0.16.0", default-features = false, features = ["abi-7-31"] }
 libc = "0.2"
 

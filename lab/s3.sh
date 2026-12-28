@@ -39,7 +39,7 @@ POLICY
 mc admin policy create lab "$run" "$MC_CONFIG_DIR/read.json" >/dev/null
 mc admin policy attach lab "$run" --user "$READER" >/dev/null
 echo "run=$run"
-if [[ ${1:-} == sdk ]]; then
+if [[ ${1:-} == sdk || ${1:-} == directory ]]; then
   volume=$(docker volume create)
   docker run --rm -v "$PWD/..:/source:ro" -v "$volume:/fixtures" local/rff-m1:dev sh -ec '
     mkdir /tmp/sdk && cd /tmp/sdk
@@ -47,6 +47,16 @@ if [[ ${1:-} == sdk ]]; then
     cargo build --locked --bin rustfs-fuse --example sdk_probe
     cp target/debug/rustfs-fuse target/debug/examples/sdk_probe /fixtures/
   '
+  if [[ $1 == directory ]]; then
+    docker run --rm --network "container:$server" -v "$PWD:/lab:ro" \
+      -e BUCKET -e RUSTFS_ACCESS_KEY -e RUSTFS_SECRET_KEY local/rff-m1:dev \
+      python3 /lab/seed.py directory >/dev/null
+    docker run --rm --device /dev/fuse --cap-add SYS_ADMIN -u tester \
+      --network "container:$server" -v "$volume:/fixtures:ro" -v "$PWD:/lab:ro" \
+      -e BUCKET -e READER -e READER_SECRET -e AWS_EC2_METADATA_DISABLED=true \
+      local/rff-m1:dev timeout 180 python3 -u /lab/directory.py
+    exit 0
+  fi
   seed() {
     docker run --rm --network "container:$server" -v "$volume:/fixtures" -v "$PWD:/lab:ro" \
       -e BUCKET -e READER -e READER_SECRET -e RUSTFS_ACCESS_KEY -e RUSTFS_SECRET_KEY \
