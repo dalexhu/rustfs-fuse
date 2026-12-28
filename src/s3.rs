@@ -20,6 +20,8 @@ pub const MAX_READ: u64 = 1 << 20;
 #[derive(Clone)]
 pub struct S3Store {
     client: Client,
+    #[cfg(target_os = "linux")]
+    endpoint: String,
     bucket: String,
 }
 
@@ -41,6 +43,8 @@ impl S3Store {
             .build();
         Self {
             client: Client::from_conf(config),
+            #[cfg(target_os = "linux")]
+            endpoint: endpoint.to_string(),
             bucket,
         }
     }
@@ -235,6 +239,9 @@ impl ReadStore for S3Store {
 // Keep mutations outside ReadStore. All destinations require an explicit precondition.
 #[cfg(target_os = "linux")]
 impl S3Store {
+    pub(crate) fn identity(&self) -> (&str, &str) {
+        (&self.endpoint, &self.bucket)
+    }
     pub(crate) async fn put_version(
         &self,
         key: &str,

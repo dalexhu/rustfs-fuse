@@ -41,9 +41,9 @@ POLICY
 mc admin policy create lab "$run" "$MC_CONFIG_DIR/read.json" >/dev/null
 mc admin policy attach lab "$run" --user "$READER" >/dev/null
 echo "run=$run"
-if [[ ${1:-} == write-contract || ${1:-} == editor-mount || ${1:-} == rust-editor ]]; then
+if [[ ${1:-} == write-contract || ${1:-} == editor-mount || ${1:-} == rust-editor || ${1:-} == recovery ]]; then
   extra=''
-  if [[ $1 == rust-editor ]]; then extra=',"s3:GetObjectTagging"'; fi
+  if [[ $1 == rust-editor || $1 == recovery ]]; then extra=',"s3:GetObjectTagging"'; fi
   cat > "$MC_CONFIG_DIR/write.json" <<POLICY
 {"Version":"2012-10-17","Statement":[
   {"Effect":"Allow","Action":["s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload"$extra],"Resource":["arn:aws:s3:::$run/*"]}
@@ -51,6 +51,26 @@ if [[ ${1:-} == write-contract || ${1:-} == editor-mount || ${1:-} == rust-edito
 POLICY
   mc admin policy create lab "$run-write" "$MC_CONFIG_DIR/write.json" >/dev/null
   mc admin policy attach lab "$run-write" --user "$READER" >/dev/null
+  if [[ $1 == recovery ]]; then
+    test -x "${RFF_BIN_DIR:?absolute Linux binary directory}/rustfs-fuse"
+    worker=$(docker run -d --device /dev/fuse --cap-add SYS_ADMIN -u tester --network "container:$server" \
+      --tmpfs /scratch:size=2m,mode=1777 -v "$PWD:/lab:ro" -v "$RFF_BIN_DIR/rustfs-fuse:/client:ro" \
+      -e BUCKET -e READER -e READER_SECRET local/rff-editor:dev timeout 180 python3 -u /lab/recovery.py)
+    for step in revoke grant; do
+      if ! docker exec "$worker" timeout 40 sh -ec 'until test -f "/tmp/request-$1"; do sleep .1; done' sh "$step"; then
+        docker logs "$worker"
+        exit 1
+      fi
+      action=detach
+      if [[ $step == grant ]]; then action=attach; fi
+      mc admin policy "$action" lab "$run-write" --user "$READER" >/dev/null
+      docker exec "$worker" touch "/tmp/done-$step"
+    done
+    result=$(docker wait "$worker")
+    docker logs "$worker"
+    test "$result" = 0
+    exit 0
+  fi
   if [[ $1 == rust-editor ]]; then
     test -x "${RFF_BIN_DIR:?absolute Linux binary directory}/rustfs-fuse"
     docker run --rm --device /dev/fuse --cap-add SYS_ADMIN -u tester --network "container:$server" \

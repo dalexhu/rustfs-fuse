@@ -1,0 +1,34 @@
+Experimental mount: staged files remain, inspect the staging directory
+read-write session failed
+PASS active lock and actual permission withdrawal
+PASS explicit restore under new name after remount
+PASS local editing base_present
+PASS before sending base_present
+PASS after sending bytes_match
+Experimental mount: staged files remain, inspect the staging directory
+read-write session failed
+PASS disconnect sending base_present
+Experimental mount: staged files remain, inspect the staging directory
+read-write session failed
+PASS timeout sending bytes_match
+Experimental mount: staged files remain, inspect the staging directory
+read-write session failed
+PASS conflict conflict different
+Experimental mount: staged files remain, inspect the staging directory
+read-write session failed
+PASS race conflict different
+PASS equal bytes do not prove PUT success
+Destination committed, source cleanup failed. Inspect the bucket before remounting.
+Experimental mount: staged files remain, inspect the staging directory
+read-write session failed
+PASS concurrent source change during rename cleanup
+PASS backup rename before source delete base_present
+PASS backup rename after source delete absent
+PASS lost delete response, original exported
+PASS crash after confirmed fsync and restart
+Experimental mount: staged files remain, inspect the staging directory
+read-write session failed
+PASS concurrent prefix blocks publish
+Experimental mount: staged files remain, inspect the staging directory
+read-write session failed
+PASS actual tmpfs ENOSPC

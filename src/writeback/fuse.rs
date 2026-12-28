@@ -61,6 +61,13 @@ impl Workspace {
                 return Err(e);
             }
         };
+        if let Err(e) = self.begin(id) {
+            self.handles.remove(&fh);
+            self.paths.remove(&key);
+            self.discard(id);
+            self.nodes.remove(&id);
+            return Err(e);
+        }
         self.edit(id)?.dirty = true;
         if !self.handles[&fh].write
             && let Err(e) = self.commit(id)

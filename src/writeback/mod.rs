@@ -1,11 +1,14 @@
 //! Experimental single-session, bounded editor workspace. FUSE callbacks are
 //! serialized on a blocking thread. Do not share this namespace with other writers.
 mod fuse;
+mod journal;
 use crate::{
     namespace::component,
     s3::{MAX_READ, S3Store},
     store::{List, Range, ReadStore, StoreError},
 };
+pub use journal::recover;
+use journal::{Intent, Phase};
 use libc::{EBADF, EBUSY, EEXIST, EFBIG, EINVAL, EIO, EISDIR, ENOENT, ENOSPC, EOPNOTSUPP, ESTALE};
 use std::{
     collections::BTreeMap,
@@ -309,11 +312,16 @@ impl Workspace {
     fn resize(&mut self, id: u64, size: u64) -> Result<()> {
         self.capacity(id, size)?;
         self.stage(id)?;
+        self.begin(id)?;
         let n = self.edit(id)?;
         if let Some(e) = n.failed {
             return Err(e);
         }
-        n.staged()?.set_len(size).map_err(local)?;
+        if let Err(e) = n.staged()?.set_len(size) {
+            let code = local(e);
+            n.failed = Some(code);
+            return Err(code);
+        }
         n.changed(size);
         Ok(())
     }
@@ -326,11 +334,19 @@ impl Workspace {
         }
         let end = offset.checked_add(data.len() as u64).ok_or(EFBIG)?;
         self.capacity(id, end.max(self.node(id)?.size))?;
+        self.begin(id)?;
         let n = self.edit(id)?;
         if let Some(e) = n.failed {
             return Err(e);
         }
-        let len = n.staged()?.write_at(data, offset).map_err(local)?;
+        let len = match n.staged()?.write_at(data, offset) {
+            Ok(written) => written,
+            Err(e) => {
+                let code = local(e);
+                n.failed = Some(code);
+                return Err(code);
+            }
+        };
         if len != data.len() {
             n.changed(n.size.max(offset + len as u64));
             return Err(ENOSPC);
@@ -338,7 +354,9 @@ impl Workspace {
         n.changed(n.size.max(offset + len as u64));
         Ok(len as u32)
     }
-    fn publish(&self, id: u64, key: &str, tag: Option<&str>) -> Result<String> {
+    fn publish(&self, id: u64, intent: &mut Intent) -> Result<String> {
+        let tag = intent.base.clone();
+        let key = intent.key.clone();
         let n = self.node(id)?;
         let f = n.staged()?;
         f.sync_all().map_err(local)?;
@@ -359,9 +377,16 @@ impl Workspace {
                 if !page.objects.is_empty() || page.truncated {
                     return Err(StoreError::PreconditionFailed);
                 }
-                self.store.put_version(key, tag, data).await
+                Ok(())
             })
-            .map_err(remote)
+            .map_err(remote)?;
+        self.sending(id, intent, &data, Phase::Sending)?;
+        let tag = self
+            .rt
+            .block_on(self.store.put_version(&key, tag.as_deref(), data))
+            .map_err(remote)?;
+        self.acknowledge(id, intent, tag.clone())?;
+        Ok(tag)
     }
     fn commit(&mut self, id: u64) -> Result<()> {
         let n = self.node(id)?;
@@ -371,9 +396,15 @@ impl Workspace {
         if !n.dirty {
             return Ok(());
         }
-        let result = self
-            .plain(id)
-            .and_then(|_| self.publish(id, &n.key, n.tag.as_deref()));
+        let mut intent = self.intent(id, None)?;
+        let result = self.plain(id).and_then(|_| self.publish(id, &mut intent));
+        if let Err(e) = result {
+            self.fail(id, &mut intent, e)
+        }
+        let result = result.and_then(|tag| {
+            self.finish(id)?;
+            Ok(tag)
+        });
         let n = self.edit(id)?;
         match result {
             Ok(tag) => {
@@ -437,10 +468,30 @@ impl Workspace {
             return Err(EBUSY);
         }
         self.plain(id)?;
-        let tag = n.tag.as_ref().ok_or(EIO)?;
-        self.rt
-            .block_on(self.store.delete_version(key, tag))
-            .map_err(remote)?;
+        let tag = n.tag.clone().ok_or(EIO)?;
+        self.stage(id)?;
+        let mut intent = self.intent(id, None)?;
+        let f = self.node(id)?.staged()?;
+        f.sync_all().map_err(local)?;
+        let mut data = vec![0; self.node(id)?.size as usize];
+        f.read_exact_at(&mut data, 0).map_err(local)?;
+        if let Err(e) = self.sending(id, &mut intent, &data, Phase::Deleting) {
+            self.edit(id)?.failed = Some(e);
+            return Err(e);
+        }
+        if let Err(e) = self
+            .rt
+            .block_on(self.store.delete_version(key, &tag))
+            .map_err(remote)
+        {
+            self.fail(id, &mut intent, e);
+            self.edit(id)?.failed = Some(e);
+            return Err(e);
+        }
+        if let Err(e) = self.finish(id) {
+            self.edit(id)?.failed = Some(e);
+            return Err(e);
+        }
         self.paths.remove(key);
         self.edit(id)?.linked = false;
         self.discard(id);
@@ -477,12 +528,16 @@ impl Workspace {
         self.plain(id)?;
         self.stage(id)?;
         let src = self.node(id)?.tag.clone().ok_or(EIO)?;
-        let tag = dest.and_then(|d| self.nodes[&d].tag.as_deref());
-        // The single-key PUT is the commit point. Never delete a changed source.
-        let new = match self.publish(id, &to, tag) {
-            Ok(new) => new,
+        let mut intent = self.intent(id, Some(&to))?;
+        let new = match self.publish(id, &mut intent) {
+            Ok(tag) => tag,
             Err(e) => {
-                self.discard(id);
+                if intent.phase == Phase::Sending || intent.phase == Phase::Cleanup {
+                    self.fail(id, &mut intent, e);
+                    self.edit(id)?.failed = Some(e);
+                } else {
+                    self.discard(id)
+                }
                 return Err(e);
             }
         };
@@ -496,14 +551,21 @@ impl Workspace {
         n.key = to;
         n.tag = Some(new);
         n.base_size = n.size;
-        self.discard(id);
         if let Err(e) = self.rt.block_on(self.store.delete_version(&from, &src)) {
+            self.edit(id)?.failed = Some(remote(e));
             self.cleanup_failed = true;
             eprintln!(
                 "Destination committed, source cleanup failed. Inspect the bucket before remounting."
             );
-            return Err(remote(e));
+            // The destination already changed. ESTALE can cause VFS to retry rename
+            // against the now-absent old path and mask partial success as ENOENT.
+            return Err(EIO);
         }
+        if let Err(e) = self.finish(id) {
+            self.edit(id)?.failed = Some(e);
+            return Err(e);
+        }
+        self.discard(id);
         Ok(())
     }
 }
@@ -539,6 +601,11 @@ pub async fn serve(store: S3Store, mount: PathBuf, stage: PathBuf, quota: u64) -
         .await
         .map_err(io::Error::from_raw_os_error)?;
     fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let guard = File::open(&root)?;
+    guard
+        .try_lock()
+        .map_err(|_| io::Error::other("staging busy"))?;
+    File::open(root.parent().unwrap())?.sync_all()?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut session = Session::new(

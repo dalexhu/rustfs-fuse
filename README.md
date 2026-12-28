@@ -8,7 +8,7 @@ The first release targets read-only Linux mounts. An object called `reports/2026
 
 ## Experimental editor saves (source builds only)
 
-The [W02/W03 lab and verification report](docs/w02-w03/README.md) covers the Linux Rust prototype. Use only a disposable single-node RustFS bucket with plain objects and one writer. This mode can overwrite and delete objects. Crash recovery and atomic cross-key rename are unavailable. The v0.1.0 release stays read-only.
+The [W02/W03 lab and verification report](docs/w02-w03/README.md) covers the Linux Rust prototype. Use only a disposable single-node RustFS bucket with plain objects and one writer. This mode can overwrite and delete objects. Interrupted edits can be exported for manual recovery. Cross-key rename is not atomic. The v0.1.0 release stays read-only.
 
 After building from source, configure the SDK credentials for the disposable bucket and set `TEST_BUCKET` and `RUSTFS_ENDPOINT` (HTTPS). Choose an empty mountpoint and a new staging path in a trusted local directory.
 
@@ -21,6 +21,18 @@ target/release/rustfs-fuse mount "$TEST_BUCKET" "$work/mnt" \
 ```
 
 Use `fusermount3 -u` on that mountpoint from another terminal. Inspect any remaining staging files before restarting. Files are limited to 64 MiB and rewritten in full.
+
+### Recover interrupted edits
+
+Keep the staging directory on persistent local storage. After the old mount has stopped, use fresh output directories. The first command is offline. The second compares against the original endpoint and bucket using read-only S3 requests.
+
+```sh
+target/release/rustfs-fuse recover --staging-dir "$work/stage" --export-dir "$work/offline"
+target/release/rustfs-fuse recover --staging-dir "$work/stage" --export-dir "$work/checked" \
+  --endpoint "$RUSTFS_ENDPOINT" --bucket "$TEST_BUCKET"
+```
+
+Inspect the numeric `.json`, `.status` and `.data` files before restoring a selected copy under a new name. A matching body alone does not prove that a particular upload succeeded. Recovery never replays writes or deletes. Keep the original staging files until verification is complete. See [W04 results and recovery instructions](docs/w04/README.md).
 
 ## First release
 

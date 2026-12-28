@@ -1,0 +1,366 @@
+//! Durable per-inode intents. Recovery is read-only against S3 and the journal.
+use super::*;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    io::{Read, Write},
+    os::unix::fs::MetadataExt,
+    path::Path,
+};
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Phase {
+    Editing,
+    Sending,
+    Conflict,
+    Rejected,
+    Confirmed,
+    Cleanup,
+    Deleting,
+}
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Intent {
+    version: u8,
+    endpoint: String,
+    bucket: String,
+    pub(super) key: String,
+    pub(super) base: Option<String>,
+    base_size: u64,
+    source: Option<(String, String)>,
+    pub phase: Phase,
+    sha256: Option<String>,
+    confirmed: Option<String>,
+    errno: Option<i32>,
+}
+fn digest(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut text = String::with_capacity(64);
+    for b in Sha256::digest(bytes) {
+        write!(text, "{b:02x}").unwrap();
+    }
+    text
+}
+fn private(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+fn persist(dir: &Path, id: u64, record: &Intent) -> io::Result<()> {
+    let temp = dir.join(format!("{id}.next"));
+    let mut f = private(&temp)?;
+    let result = (|| {
+        f.write_all(&serde_json::to_vec(record)?)?;
+        f.sync_all()?;
+        fs::rename(&temp, dir.join(format!("{id}.json")))?;
+        sync_dir(dir)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+impl Workspace {
+    pub(super) fn intent(&self, id: u64, target: Option<&str>) -> Result<Intent> {
+        let n = self.node(id)?;
+        let dest = match target {
+            Some(k) => self.paths.get(k).and_then(|d| self.nodes.get(d)),
+            None => Some(n),
+        };
+        let (endpoint, bucket) = self.store.identity();
+        Ok(Intent {
+            version: 1,
+            endpoint: endpoint.into(),
+            bucket: bucket.into(),
+            key: target.unwrap_or(&n.key).into(),
+            base: dest.and_then(|d| d.tag.clone()),
+            base_size: dest.map_or(0, |d| d.base_size),
+            source: if target.is_some() {
+                Some((n.key.clone(), n.tag.clone().ok_or(EIO)?))
+            } else {
+                None
+            },
+            phase: Phase::Editing,
+            sha256: None,
+            confirmed: None,
+            errno: None,
+        })
+    }
+    pub(super) fn begin(&self, id: u64) -> Result<()> {
+        let n = self.node(id)?;
+        if let Some(e) = n.failed {
+            return Err(e);
+        }
+        if !n.dirty {
+            persist(&self.root, id, &self.intent(id, None)?).map_err(local)?;
+        }
+        Ok(())
+    }
+    pub(super) fn sending(
+        &self,
+        id: u64,
+        intent: &mut Intent,
+        bytes: &[u8],
+        phase: Phase,
+    ) -> Result<()> {
+        intent.phase = phase;
+        intent.sha256 = Some(digest(bytes));
+        persist(&self.root, id, intent).map_err(local)
+    }
+    pub(super) fn fail(&self, id: u64, intent: &mut Intent, code: i32) {
+        intent.errno = Some(code);
+        // A local journal error after a successful response cannot undo the PUT.
+        if intent.confirmed.is_none() {
+            if code == ESTALE {
+                intent.phase = Phase::Conflict
+            } else if matches!(code, libc::EACCES | EOPNOTSUPP | ENOSPC | EFBIG) {
+                intent.phase = Phase::Rejected
+            }
+        }
+        // An older durable intent is still useful if the disk is now full.
+        let _ = persist(&self.root, id, intent);
+    }
+    pub(super) fn acknowledge(&self, id: u64, intent: &mut Intent, etag: String) -> Result<()> {
+        intent.confirmed = Some(etag);
+        intent.phase = if intent.source.is_some() {
+            Phase::Cleanup
+        } else {
+            Phase::Confirmed
+        };
+        persist(&self.root, id, intent).map_err(local)
+    }
+    pub(super) fn finish(&self, id: u64) -> Result<()> {
+        fs::remove_file(self.root.join(format!("{id}.json"))).map_err(local)?;
+        sync_dir(&self.root).map_err(local)
+    }
+}
+fn load(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::other("recovery file exceeds limit"));
+    }
+    Ok(bytes)
+}
+async fn inspect(
+    store: &S3Store,
+    intent: &Intent,
+    data: &[u8],
+) -> std::result::Result<&'static str, StoreError> {
+    let meta = match store.head(&intent.key).await {
+        Ok(m) => m,
+        Err(StoreError::NotFound) => return Ok("absent"),
+        Err(e) => return Err(e),
+    };
+    let tag = meta.etag.ok_or(StoreError::InvalidResponse)?;
+    let different = if Some(&tag) == intent.base.as_ref() && meta.length == intent.base_size {
+        "base_present"
+    } else {
+        "different"
+    };
+    if meta.length != data.len() as u64 {
+        return Ok(different);
+    }
+    for (i, chunk) in data.chunks(MAX_READ as usize).enumerate() {
+        let start = i as u64 * MAX_READ;
+        let r = store
+            .range(Range {
+                key: intent.key.clone(),
+                start,
+                end_inclusive: start + chunk.len() as u64 - 1,
+                if_match: tag.clone(),
+            })
+            .await?;
+        if r.body != chunk {
+            return Ok(different);
+        }
+    }
+    Ok(if Some(&tag) == intent.confirmed.as_ref() {
+        "confirmed_match"
+    } else {
+        "bytes_match"
+    })
+}
+fn save(path: &Path, data: &[u8]) -> io::Result<()> {
+    let mut f = private(path)?;
+    f.write_all(data)?;
+    f.sync_all()
+}
+pub async fn recover(root: PathBuf, out: PathBuf, store: Option<S3Store>) -> io::Result<()> {
+    let dir = File::open(&root)?;
+    let meta = dir.metadata()?;
+    // SAFETY: geteuid has no arguments.
+    if !meta.is_dir()
+        || meta.uid() != unsafe { libc::geteuid() }
+        || meta.mode() & 0o077 != 0
+        || root.symlink_metadata()?.is_symlink()
+    {
+        return Err(io::Error::other("expected private staging directory"));
+    }
+    dir.try_lock()
+        .map_err(|_| io::Error::other("staging directory busy"))?;
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()?;
+    if parent.starts_with(root.canonicalize()?) {
+        return Err(io::Error::other("export outside staging directory"));
+    }
+    let mut entries = BTreeMap::new();
+    let mut errors = false;
+    for e in fs::read_dir(&root)? {
+        let p = e?.path();
+        if p.extension() != Some(OsStr::new("json")) {
+            continue;
+        }
+        let id = p
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .and_then(|v| v.parse::<u64>().ok())
+            .ok_or_else(|| io::Error::other("invalid intent id"))?;
+        let Ok(intent) = load(&p, 65536).and_then(|b| Ok(serde_json::from_slice::<Intent>(&b)?))
+        else {
+            eprintln!("Cannot read intent {id}, preserve staging files");
+            errors = true;
+            continue;
+        };
+        if intent.version != 1
+            || store
+                .as_ref()
+                .is_some_and(|s| s.identity() != (intent.endpoint.as_str(), intent.bucket.as_str()))
+            || entries.insert(id, intent).is_some()
+        {
+            return Err(io::Error::other(
+                "unsupported or mismatched recovery identity",
+            ));
+        }
+    }
+    if entries.is_empty() {
+        return Err(io::Error::other(
+            "no durable intents, inspect remaining staging files manually",
+        ));
+    }
+    fs::DirBuilder::new().mode(0o700).create(&out)?;
+    sync_dir(&parent)?;
+
+    for (id, intent) in entries {
+        let Ok(data) = load(&root.join(format!("{id}.data")), FILE_LIMIT) else {
+            eprintln!("Cannot read data {id}, preserve staging files");
+            errors = true;
+            continue;
+        };
+        let hash = digest(&data);
+        let intact = intent.sha256.as_ref().is_none_or(|v| v == &hash);
+        save(&out.join(format!("{id}.data")), &data)?;
+        save(
+            &out.join(format!("{id}.json")),
+            &serde_json::to_vec_pretty(&intent)?,
+        )?;
+        sync_dir(&out)?;
+        let mut target = "offline";
+        let mut source = "none";
+        if !intact {
+            target = "damaged";
+            errors = true
+        } else if let Some(s) = &store {
+            target = inspect(s, &intent, &data).await.unwrap_or("unverified");
+            if let Some((key, tag)) = &intent.source {
+                source = match s.head(key).await {
+                    Ok(m) if m.etag.as_ref() == Some(tag) => "base_present",
+                    Ok(_) => "different",
+                    Err(StoreError::NotFound) => "absent",
+                    Err(_) => "unverified",
+                }
+            }
+            errors |= source == "unverified" || target == "unverified";
+        } else if intent.source.is_some() {
+            source = "offline"
+        }
+        let summary = serde_json::json!({"id":id,"phase":intent.phase,"target":target,"source":source,"export_sha256":hash});
+        save(
+            &out.join(format!("{id}.status")),
+            &serde_json::to_vec(&summary)?,
+        )?;
+        println!("{summary}");
+    }
+    sync_dir(&out)?;
+    if errors {
+        return Err(io::Error::other("exported with verification errors"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn record() -> Intent {
+        Intent {
+            version: 1,
+            endpoint: "http://localhost/".into(),
+            bucket: "lab".into(),
+            key: "parent/中文".into(),
+            base: None,
+            base_size: 0,
+            source: None,
+            phase: Phase::Editing,
+            sha256: None,
+            confirmed: None,
+            errno: None,
+        }
+    }
+    #[tokio::test]
+    async fn export_uses_numeric_names_and_never_overwrites() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("stage");
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let mut intent = record();
+        persist(&dir, 2, &intent).unwrap();
+        intent.phase = Phase::Sending;
+        intent.sha256 = Some(digest(b"draft"));
+        persist(&dir, 2, &intent).unwrap();
+        save(&dir.join("2.data"), b"draft").unwrap();
+        let out = temp.path().join("export");
+        recover(dir.clone(), out.clone(), None).await.unwrap();
+        assert_eq!(fs::read(out.join("2.data")).unwrap(), b"draft");
+        assert_eq!(
+            fs::metadata(out.join("2.data")).unwrap().mode() & 0o777,
+            0o600
+        );
+        assert!(recover(dir.clone(), out, None).await.is_err());
+        assert!(
+            recover(dir.clone(), dir.join("nested"), None)
+                .await
+                .is_err()
+        );
+        assert!(dir.join("2.json").exists());
+    }
+    #[tokio::test]
+    async fn reject_symlinks_and_damaged_records_but_export_other_edits() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("stage");
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        persist(&dir, 1, &record()).unwrap();
+        persist(&dir, 3, &record()).unwrap();
+        save(&dir.join("2.json"), b"{").unwrap();
+        save(&dir.join("3.data"), b"ok").unwrap();
+        std::os::unix::fs::symlink("3.data", dir.join("1.data")).unwrap();
+        let out = temp.path().join("export");
+        assert!(recover(dir, out.clone(), None).await.is_err());
+        assert!(!out.join("1.data").exists());
+        assert_eq!(fs::read(out.join("3.data")).unwrap(), b"ok");
+    }
+}
