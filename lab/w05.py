@@ -33,7 +33,7 @@ def args(mount, stage):
 
 
 @contextmanager
-def session(dirty=False, readonly=False, binary="/client"):
+def session(dirty=False, readonly=False, binary="/client", stderr=None):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         mount, stage = root / "mnt", root / "stage"
@@ -42,7 +42,7 @@ def session(dirty=False, readonly=False, binary="/client"):
         cmd[0] = binary
         if readonly:
             cmd = cmd[:-3] + ["--read-only"]
-        proc = subprocess.Popen(cmd, env=env)
+        proc = subprocess.Popen(cmd, env=env, stderr=stderr)
         try:
             for _ in range(300):
                 if os.path.ismount(mount):

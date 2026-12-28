@@ -83,5 +83,63 @@ class ParallelChecks(unittest.TestCase):
         self.assertIn(("N1", 1), quiet(self.data, True))
 
 
+class AdaptiveChecks(unittest.TestCase):
+    def setUp(self):
+        path = Path(__file__).resolve().parents[1] / "docs/w17/adaptive.jsonl"
+        self.data = [parse(s) for s in path.read_text().splitlines()]
+
+    def verify(self, data):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return report(data, adaptive=True)
+
+    def test_replay(self):
+        self.verify(self.data)
+        with self.assertRaises(AssertionError):
+            quiet(self.data, True)
+        for index, bad in enumerate((7, -1, 0, 3)):
+            data = copy.deepcopy(self.data)
+            row = next(r for r in data[0]["samples"] if r["variant"] == "adaptive")
+            row["window"][0][index] = bad
+            with self.subTest(index=index), self.assertRaises(AssertionError):
+                self.verify(data)
+
+    def test_missing_or_duplicate_completion(self):
+        row = next(r for r in self.data[0]["samples"] if r["variant"] == "adaptive")
+        trace = row["window"]
+        for bad in (trace[:-1], trace[:1]+trace[:-1]):
+            row["window"] = bad
+            with self.assertRaises(AssertionError):
+                self.verify(self.data)
+
+    def test_feedback_epoch(self):
+        path = Path(__file__).resolve().parents[1] / "docs/w17/fresh.jsonl"
+        data = [parse(s) for s in path.read_text().splitlines()]
+        with contextlib.redirect_stdout(io.StringIO()):
+            report(data, adaptive=True, feedback=2)
+            with self.assertRaises(AssertionError):
+                report(self.data, adaptive=True, feedback=2)
+            with self.assertRaises(AssertionError):
+                report(data, adaptive=True)
+
+    def test_old_completions_cannot_cut_twice(self):
+        from w17_client_check import verify_window
+        parts = [[i, 150000, 2 if i<4 else 1, n]
+                 for i,n in enumerate([4,3,2,2,2,1,1,1])]
+        row = dict(offset=7*(8<<20), sync_ns=10**9, feedback=2, window=parts)
+        verify_window(row)
+        parts[1][2] = 1
+        with self.assertRaises(AssertionError):
+            verify_window(row)
+
+    def test_thresholds(self):
+        for sample in self.data[0]["samples"]:
+            sample["ns"] = {"base": 10, "parallel": 20, "adaptive": 11}[sample["variant"]] * 10**10
+        self.assertNotIn(("N1", 1), self.verify(self.data))
+        for sample in self.data[0]["samples"]:
+            if sample["variant"] == "adaptive":
+                sample["ns"] += 1
+        self.assertIn(("N1", 1), self.verify(self.data))
+
+
 if __name__ == "__main__":
     unittest.main()

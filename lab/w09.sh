@@ -70,7 +70,7 @@ if [[ $suite == w17client ]]; then
     rm /client
     install -m755 /pkg/w17 /client
   '
-  docker exec -u tester -e RFF_VERIFY_ALL=0 -e RUSTFS_FUSE_LAB_COPY=w17-parallel -e W17_MODE -e W17_DIGEST \
+  docker exec -u tester -e RFF_VERIFY_ALL=0 -e RUSTFS_FUSE_LAB_COPY=w17-adaptive -e W17_MODE -e W17_DIGEST \
     -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" timeout 2100 python3 -Bu /lab/w17_client.py
 elif [[ $suite == w16 ]]; then
   [[ $version == 0.2.0-alpha.2 && $W16_DIGEST =~ ^[a-f0-9]{64}$ ]]

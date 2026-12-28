@@ -1,6 +1,6 @@
 # W16 · Concurrent checks for existing objects
 
-[中文](guards.zh-CN.md) · [First experiment](README.md) · [All 72 comparisons](guards.md) · [Samples](guards.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52404628438)
+[中文](guards.zh-CN.md) · [First experiment](README.md) · [All 72 comparisons](guards.md) · [Samples](guards.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52404628438) · [fsync stage analysis](phases.en.md)
 
 **The full p95 gate failed in 6 of 72 cells.** The original seven cells now pass, with p95 down 2.30% to 29.11% against their paired references. They represent five distinct workloads. Four met the budget in both rounds. The N1 1 MiB rewrite missed in round one instead of round two. This workload remains unresolved.
 

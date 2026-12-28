@@ -1,5 +1,6 @@
 """Paired alpha.2 / W16 saves and failure checks in a disposable W09 worker."""
 import errno
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -22,18 +23,26 @@ BASE = "/tmp/rustfs-fuse-v0.2.0-alpha.2-linux-x86_64/rustfs-fuse"
 def save_pair(op, size, rep, number, route):
     key = f"bench-{op}-{size}-{rep}"
     original = b"a" * (size - 1) + b"\n"
-    order = ["base", "w16"]
-    if (number + rep) % 2 == 0:
-        order.reverse()
+    order = list(permutations(("base", "serial", "w16")))[(rep + 3*number) % 6]
     for variant in order:
         assert put(key, original) == 200
-        with session(binary=BASE if variant == "base" else "/client") as (mnt, stage, proc):
-            time.sleep(.025)
-            events.seek(0, 2)
-            row = trial(mnt, stage, proc, op, size, rep, key, original)
+        mode = "serial" if variant == "serial" else "overlap"
+        env["RFF_SYNC_TRACE"] = mode
+        with tempfile.TemporaryFile() as trace:
+            binary = BASE if variant == "base" else "/client"
+            with session(binary=binary, stderr=trace) as (mnt, stage, proc):
+                time.sleep(.025)
+                events.seek(0, 2)
+                row = trial(mnt, stage, proc, op, size, rep, key, original)
+            if variant != "base":
+                trace.seek(0)
+                line, = [r.decode().split() for r in trace if r.startswith(b"sync_ns ")]
+                assert line[:2] == ["sync_ns", mode]
+                names = "sync read hash guards prepare intent put ack finish".split()
+                row["trace"] = dict(zip(names, map(int, line[2:]), strict=True))
         assert status(client.delete_object, Key=key) == 204
         target = row["roles"]["target"]
-        skip = variant == "w16" and op != "byte"
+        skip = variant != "base" and op != "byte"
         assert target["download"] == (0 if skip else size), target
         assert target["calls"].get("GET304", 0) == int(skip)
         assert target["calls"]["PUT200"] == 1 and target["upload"] == row["verified"]

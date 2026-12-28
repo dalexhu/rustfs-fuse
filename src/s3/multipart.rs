@@ -53,16 +53,137 @@ fn valid(value: Option<String>) -> Result<String> {
         .ok_or(StoreError::InvalidResponse)
 }
 
+#[derive(Clone, Copy)]
+enum Schedule {
+    Fixed(usize),
+    Adaptive(u8),
+}
+
+// One controller per upload. Never train on dirty uploads or reuse a
+// different object's timings. A reduction limits admission, not live work.
+struct Window {
+    limit: usize,
+    best_us: u64,
+}
+
+impl Window {
+    fn new() -> Self {
+        Self {
+            limit: 4,
+            best_us: u64::MAX,
+        }
+    }
+
+    fn observe(&mut self, us: u64) {
+        self.best_us = self.best_us.min(us);
+        if us > 120_000 || us > self.best_us.saturating_mul(2) {
+            self.limit = (self.limit / 2).max(1);
+        } else if us <= 80_000 && us <= self.best_us.saturating_add(self.best_us / 2) {
+            self.limit = (self.limit + 1).min(6);
+        }
+    }
+}
+
+async fn adaptive<F: Future<Output = Result<String>>>(
+    count: usize,
+    dirty: u8,
+    send: impl Fn(usize) -> F,
+    mut record: impl FnMut(usize, String) -> Result<()>,
+) -> Result<()> {
+    use futures_util::{StreamExt, stream::FuturesUnordered};
+    let mut active = FuturesUnordered::new();
+    let mut window = Window::new();
+    // After a decrease, only requests admitted under the smaller limit
+    // may adjust it. Older responses still drain and checkpoint normally.
+    let mut feedback_from = 0;
+    let mut ready = vec![None; count];
+    let (mut next, mut saved, mut uploads) = (0, 0, 0);
+    let mut trace = Vec::with_capacity(count);
+    let mut failure = None;
+    let mut journal_ok = true;
+    let is_upload = |i: usize| dirty & (1 << i) != 0;
+    loop {
+        while failure.is_none() && next < count && active.len() < window.limit {
+            let i = next;
+            if is_upload(i) {
+                if uploads == 4 {
+                    break;
+                }
+                uploads += 1;
+            }
+            let request = send(i);
+            active.push(async move {
+                let start = tokio::time::Instant::now();
+                let result = request.await;
+                (i, result, start.elapsed().as_micros() as u64)
+            });
+            next += 1;
+        }
+        let Some((i, result, us)) = active.next().await else {
+            break;
+        };
+        if is_upload(i) {
+            uploads -= 1;
+        }
+        match result {
+            Ok(tag) => {
+                if !is_upload(i) && i >= feedback_from {
+                    let before = window.limit;
+                    window.observe(us);
+                    if window.limit < before {
+                        feedback_from = next;
+                    }
+                }
+                ready[i] = Some(tag);
+            }
+            Err(e) => {
+                failure.get_or_insert(e);
+            }
+        }
+        trace.push((i, us, window.limit, active.len() + 1));
+        // After a failure drain already admitted requests. Persist only a
+        // contiguous prefix and never attempt a failed local checkpoint twice.
+        while journal_ok && saved < count {
+            let Some(tag) = ready[saved].take() else {
+                break;
+            };
+            if let Err(e) = record(saved, tag) {
+                journal_ok = false;
+                failure.get_or_insert(e);
+                break;
+            }
+            saved += 1;
+        }
+    }
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    if saved != count {
+        return Err(StoreError::InvalidResponse);
+    }
+    if std::env::var("RFF_WINDOW_TRACE").as_deref() == Ok("1") {
+        eprintln!(
+            "window {}",
+            serde_json::to_string(&trace).map_err(|_| StoreError::InvalidResponse)?
+        );
+    }
+    Ok(())
+}
+
 // Drain the complete batch before checking errors. Aborting an upload with
 // outstanding requests can race the server. Preserve the journal's ordered
 // prefix even when responses arrive out of order. Never submit a later batch
 // after a failed part or local checkpoint.
 async fn send_batches<F: Future<Output = Result<String>>>(
     count: usize,
-    width: usize,
+    schedule: Schedule,
     send: impl Fn(usize) -> F,
     mut record: impl FnMut(usize, String) -> Result<()>,
 ) -> Result<()> {
+    let width = match schedule {
+        Schedule::Fixed(width) => width,
+        Schedule::Adaptive(dirty) => return adaptive(count, dirty, send, record).await,
+    };
     for first in (0..count).step_by(width) {
         let pending = (first..count.min(first + width)).map(&send);
         let results = futures_util::future::join_all(pending).await;
@@ -79,7 +200,7 @@ impl S3Store {
             && self.bucket.starts_with("rff-")
             && matches!(
                 std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref(),
-                Ok("w17" | "w17-parallel")
+                Ok("w17" | "w17-parallel" | "w17-adaptive")
             )
             && !key.is_empty()
             && key
@@ -123,15 +244,15 @@ impl S3Store {
         let result = async {
             checkpoint(&state)?;
             let mut completed = Vec::new();
-            let width = if std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() == Ok("w17-parallel") {
-                4
-            } else {
-                1
+            let schedule = match std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() {
+                Ok("w17-adaptive") => Schedule::Adaptive(changes.0),
+                Ok("w17-parallel") => Schedule::Fixed(4),
+                _ => Schedule::Fixed(1),
             };
             let uid = &uid;
             send_batches(
                 bytes.len().div_ceil(PART),
-                width,
+                schedule,
                 |i| async move {
                     let chunk = &bytes[i * PART..bytes.len().min((i + 1) * PART)];
                     let number = (i + 1) as i32;
@@ -242,7 +363,7 @@ mod tests {
             let mut order = vec![];
             let result = send_batches(
                 7,
-                4,
+                Schedule::Fixed(4),
                 |i| {
                     let (active, peak, done) = (&active, &peak, &done);
                     async move {
@@ -280,6 +401,112 @@ mod tests {
                     vec![0]
                 }
             );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_copies_stop_admission_without_cancelling_active_parts() {
+        use std::{cell::Cell, time::Duration};
+        let started = Cell::new(0);
+        let ended = Cell::new(0);
+        adaptive(
+            8,
+            128,
+            |i| {
+                if i >= 4 {
+                    assert!(ended.get() >= i - 1);
+                    if i >= 6 {
+                        assert_eq!(ended.get(), i);
+                    }
+                }
+                started.set(started.get() + 1);
+                let ended = &ended;
+                async move {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    ended.set(ended.get() + 1);
+                    Ok(i.to_string())
+                }
+            },
+            |_, _| Ok(()),
+        )
+        .await
+        .unwrap();
+        assert_eq!((started.get(), ended.get()), (8, 8));
+    }
+
+    #[test]
+    fn cap_and_backoff() {
+        let mut w = Window::new();
+        for (us, limit) in [
+            (40000, 5),
+            (60000, 6),
+            (40000, 6),
+            (80000, 6),
+            (80001, 3),
+            (120001, 1),
+            (40000, 2),
+        ] {
+            w.observe(us);
+            assert_eq!(w.limit, limit);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn adaptive_orders_drains_and_limits_buffers() {
+        use std::{cell::Cell, time::Duration};
+        for failure in ["remote", "checkpoint", "none", "dirty"] {
+            let active = Cell::new(0);
+            let peak = Cell::new(0);
+            let sent = Cell::new(0);
+            let mut order = vec![];
+            let dirty = if failure == "dirty" { 254 } else { 1 };
+            let result = adaptive(
+                8,
+                dirty,
+                |i| {
+                    let (active, peak, sent) = (&active, &peak, &sent);
+                    sent.set(sent.get() + 1);
+                    async move {
+                        active.set(active.get() + 1);
+                        peak.set(peak.get().max(active.get()));
+                        tokio::time::sleep(Duration::from_millis(if i == 1 {
+                            1
+                        } else {
+                            20 - i as u64
+                        }))
+                        .await;
+                        active.set(active.get() - 1);
+                        if failure == "remote" && i == 1 {
+                            return Err(StoreError::PreconditionFailed);
+                        }
+                        Ok(i.to_string())
+                    }
+                },
+                |i, tag| {
+                    if failure == "checkpoint" && i == 1 {
+                        return Err(StoreError::InvalidResponse);
+                    }
+                    assert_eq!(tag, i.to_string());
+                    order.push(i);
+                    Ok(())
+                },
+            )
+            .await;
+            assert_eq!(active.get(), 0);
+            if failure == "remote" || failure == "checkpoint" {
+                assert!(result.is_err());
+                assert_eq!(order, vec![0]);
+                if failure == "remote" {
+                    assert_eq!(sent.get(), 4);
+                }
+            } else {
+                result.unwrap();
+                assert_eq!(order, (0..8).collect::<Vec<_>>());
+                assert!(peak.get() <= if failure == "dirty" { 5 } else { 6 });
+                if failure == "none" {
+                    assert!(peak.get() > 4);
+                }
+            }
         }
     }
 

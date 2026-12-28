@@ -38,7 +38,7 @@ jobs:
       - id: build16
         if: inputs.suite == 'w16'
         run: |
-          cargo build --locked --release --bin rustfs-fuse
+          cargo build --locked --release --features lab-timing --bin rustfs-fuse
           cp target/release/rustfs-fuse w16
           echo "sha=$(sha256sum w16 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
@@ -268,10 +268,11 @@ jobs:
         run: |
           args=()
           if [[ "${{ inputs.suite }}" == w16 ]]; then
+            args=(--phases)
             check=lab/summarize_w16.py
             pack=dist/checked.jsonl.gz
           else
-            args=(--parallel)
+            args=(--adaptive --feedback 2)
             check=lab/w17_client_check.py
             pack=dist/checked.jsonl
           fi

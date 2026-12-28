@@ -1,12 +1,12 @@
 """Opt-in FUSE experiment in the isolated W09 worker only."""
 from contextlib import closing
 from http.client import HTTPConnection
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import errno
 import json
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 import threading
 import time
 
@@ -35,6 +35,58 @@ class Lost(BaseHTTPRequestHandler):
             response.read()
             self.server.code = response.status
         # Close without forwarding a response.
+
+
+class SlowCopy(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_PUT(self):
+        assert self.headers["x-amz-copy-source-range"]
+        assert int(self.headers.get("content-length", "0")) == 0
+        with closing(HTTPConnection("127.0.0.1", port("MOUNT"), timeout=15)) as conn:
+            conn.request("PUT", self.path, b"", dict(self.headers, Connection="close"))
+            response = conn.getresponse()
+            data = response.read()
+            time.sleep(.15)
+            self.send_response(response.status)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Type", "application/xml")
+            self.end_headers()
+            self.wfile.write(data)
+
+
+def slow_copies():
+    from w17_client_check import verify_window
+
+    with ThreadingHTTPServer(("127.0.0.1", 9092), SlowCopy) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env["RFF_WINDOW_TRACE"] = "1"
+            original = bytes(8*PART)
+            assert put("slow", original) == 200
+            with TemporaryFile() as trace:
+                with session(stderr=trace) as (mnt, _, _):
+                    with (mnt/"slow").open("r+b", buffering=0) as f:
+                        # Put the dirty upload last. The same burst must not
+                        # cause two consecutive reductions.
+                        offset = 7*PART
+                        assert os.pwrite(f.fileno(), b"x", offset) == 1
+                        start = time.monotonic_ns()
+                        os.fsync(f.fileno())
+                        elapsed = time.monotonic_ns()-start
+                trace.seek(0)
+                window, = [json.loads(line[7:]) for line in trace if line.startswith(b"window ")]
+            verify_window(dict(feedback=2, offset=offset, sync_ns=elapsed, window=window))
+            assert [e[2] for e in window] == [2]*4+[1]*4
+            assert [e[3] for e in window] == [4,3,2,2,2,1,1,1]
+            assert read("slow") == original[:offset]+b"x"+original[offset+1:]
+            check_pending()
+            print("PASS delayed copy backoff", json.dumps(window))
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def collect():
@@ -138,23 +190,30 @@ def bench():
         model = bytearray(original)
         model[pos] = 120
         # All six orders occur five times in each measured round.
-        order = list(permutations(("base", "copy", "parallel")))[(rep+3*number) % 6]
+        order = list(permutations(("base", "parallel", "adaptive")))[(rep+3*number) % 6]
         for variant in order:
-            if mode == "smoke" and variant != "parallel":
+            if mode == "smoke" and variant != "adaptive":
                 continue
-            env["RUSTFS_FUSE_LAB_COPY"] = "w17-parallel" if variant == "parallel" else "w17"
+            env["RUSTFS_FUSE_LAB_COPY"] = "w17-" + variant
+            env["RFF_WINDOW_TRACE"] = "1"
             assert put(key, original) == 200
-            with session(binary=BASE if variant == "base" else "/client") as (mnt, _, _):
-                time.sleep(.025)
-                events.seek(0, 2)
-                start = time.monotonic_ns()
-                with (mnt/key).open("r+b", buffering=0) as f:
-                    assert os.pwrite(f.fileno(), b"x", pos) == 1
-                    synced = time.monotonic_ns()
-                    os.fsync(f.fileno())
-                    done = time.monotonic_ns()
-                end = time.monotonic_ns()
-                traffic = collect()
+            with TemporaryFile() as trace:
+                with session(binary=BASE if variant == "base" else "/client", stderr=trace) as (mnt, _, _):
+                    time.sleep(.025)
+                    events.seek(0, 2)
+                    start = time.monotonic_ns()
+                    with (mnt/key).open("r+b", buffering=0) as f:
+                        assert os.pwrite(f.fileno(), b"x", pos) == 1
+                        synced = time.monotonic_ns()
+                        os.fsync(f.fileno())
+                        done = time.monotonic_ns()
+                    end = time.monotonic_ns()
+                    traffic = collect()
+                if variant == "adaptive":
+                    trace.seek(0)
+                    window, = [json.loads(line[7:]) for line in trace if line.startswith(b"window ")]
+                    traffic["window"] = window
+                    traffic["feedback"] = 2
             expected = len(original) if variant == "base" else PART
             assert traffic["download"] == len(original) and traffic["upload"] == expected, traffic
             assert traffic["copied"] == len(original)-expected
@@ -167,4 +226,6 @@ def bench():
 
 if __name__ == "__main__":
     safety()
+    if os.environ["W17_MODE"] == "smoke":
+        slow_copies()
     bench()

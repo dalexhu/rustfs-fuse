@@ -1,6 +1,6 @@
 # W16 · 已有对象的并发检查
 
-[English](guards.en.md) · [首次实验](README.zh-CN.md) · [全部 72 组](guards.md) · [样本](guards.jsonl.gz) · [原生验证](https://github.com/dalexhu/rustfs-fuse/actions/runs/52404628438)
+[English](guards.en.md) · [首次实验](README.zh-CN.md) · [全部 72 组](guards.md) · [样本](guards.jsonl.gz) · [原生验证](https://github.com/dalexhu/rustfs-fuse/actions/runs/52404628438) · [同步分阶段分析](phases.zh-CN.md)
 
 **全部 72 组中有 6 组未通过 p95 门槛。** 上轮超限的 7 组按原轮次均通过，相对同机对照降低 2.30% 至 29.11%。这些记录覆盖 5 种不同负载，4 种在两轮均达标。N1 的 1 MiB 整文件覆盖由第二轮超限变为第一轮超限，尚未稳定解决。
 

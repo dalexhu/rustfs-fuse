@@ -1,5 +1,6 @@
 """Validate paired W16 and published alpha.2 results before comparing latency."""
 import argparse
+from itertools import permutations
 import gzip
 import hashlib
 import json
@@ -108,8 +109,21 @@ def extract(root):
             yield env | scan(folder / f"{n}.log", route, op, n)
 
 
-def sample(row, meta, size, rep, variant):
+TRACE = "sync read hash guards prepare intent put ack finish".split()
+
+
+def sample(row, meta, size, rep, variant, phases=False):
     fields = "run route round variant digest op size rep roles ns rss_kib stage_bytes verified logical"
+    if phases and variant != "base":
+        fields += " trace"
+        t = row["trace"]
+        require(set(t) == set(TRACE) and all(type(x) is int and x >= 0 for x in t.values()),
+                "invalid sync trace")
+        local = t["sync"] + t["read"] + t["hash"]
+        lower = (local + t["guards"] if variant == "serial" or row["verified"] > MIB
+                 else max(local, t["guards"]))
+        require(t["prepare"] >= lower and min(t["put"], t["guards"], t["intent"], t["ack"], t["finish"]) > 0
+                and sum(t[k] for k in TRACE[4:]) <= row["ns"]["sync"], "inconsistent phase timings")
     require(set(row) == set(fields.split()), "unexpected sample fields")
     op = meta["op"]
     require(all(row[k] == meta[k] for k in ("run", "route", "round", "op")) and
@@ -125,7 +139,7 @@ def sample(row, meta, size, rep, variant):
     times = row["ns"]
     require(set(times) == set(PHASES) and all(type(ns) is int and ns > 0 for ns in times.values())
             and 2 * times["total"] == sum(times.values()), "invalid phase times")
-    skip = variant == "w16" and op != "byte"
+    skip = variant != "base" and op != "byte"
     calls = {"HEAD200": 2, "GET200": 2, "PUT200": 1}
     calls.update({"GET304": 1} if skip else {"GET206": (size + MIB - 1) // MIB})
     require(set(row["roles"]) == {"target", "bucket"}, "unexpected key role")
@@ -140,7 +154,8 @@ def sample(row, meta, size, rep, variant):
                 counts["http"] > counts["download"] + counts["upload"], "unexpected bytes")
 
 
-def matrix(records):
+def matrix(records, phases=False):
+    variants = ("base", "serial", "w16") if phases else VARIANTS
     pending = {(r, op, n) for r in ROUTES for op in (*OPS, "safety") for n in (1, 2)}
     runs, identities, kernels = set(), set(), {}
     cells = []
@@ -163,14 +178,16 @@ def matrix(records):
         if op == "safety":
             require(m["samples"] == SAFETY, "incomplete safety checks")
             continue
-        require(len(m["samples"]) == len(SIZES)*33*2, "incomplete sample count")
+        require(len(m["samples"]) == len(SIZES)*33*len(variants), "incomplete sample count")
         rows = iter(m["samples"])
         for size in SIZES:
-            measured = {v: [] for v in VARIANTS}
+            measured = {v: [] for v in variants}
             for rep in range(33):
-                for variant in (VARIANTS if (rep + number) % 2 else reversed(VARIANTS)):
+                order = (list(permutations(variants))[(rep+3*number) % 6] if phases else
+                         VARIANTS if (rep + number) % 2 else reversed(VARIANTS))
+                for variant in order:
                     row = next(rows)
-                    sample(row, m, size, rep, variant)
+                    sample(row, m, size, rep, variant, phases)
                     if rep >= 3:
                         measured[variant].append(row)
             cells.append((route, op, number, size, measured))
@@ -205,7 +222,7 @@ def table(cells):
           "RSS KiB max | Open ms | p95 | Write ms | p95 | Sync ms | p95 | Close ms | p95 | Total ms | p95 |")
     print("|---" * 24 + "|")
     for route, op, number, size, measured in cells:
-        for variant in VARIANTS:
+        for variant in measured:
             rows = measured[variant]
             roles = rows[0]["roles"]
             length = rows[0]["logical"]
@@ -219,6 +236,17 @@ def table(cells):
                 times = [r["ns"][phase] for r in rows]
                 cells_out.extend([f"{median(times)/1e6:.6f}", f"{p95(times)/1e6:.6f}"])
             print("| " + " | ".join(map(str, cells_out)) + " |")
+    if "serial" in cells[0][-1]:
+        print("\n## fsync p95 (ms) / 同步分阶段 p95（毫秒）\n")
+        print("| Route | Op | Round | B | Variant | " + " | ".join(TRACE) + " | fsync |")
+        print("|---" * (6+len(TRACE)) + "|")
+        for route, op, number, size, measured in cells:
+            for variant in ("serial", "w16"):
+                rows = measured[variant]
+                values = [p95([r["trace"][k] for r in rows]) for k in TRACE]
+                values.append(p95([r["ns"]["sync"] for r in rows]))
+                print(f"| {route} | {op} | {number} | {size} | {variant} | " +
+                      " | ".join(f"{v/1e6:.4f}" for v in values) + " |")
     return failures
 
 
@@ -229,13 +257,14 @@ def main():
     cli.add_argument("--commit", help="expected test commit")
     cli.add_argument("--pack", type=Path, help="write validated, sanitized trial data to a new file")
     cli.add_argument("--report-only", action="store_true", help="report p95 violations without exit 2")
+    cli.add_argument("--phases", action="store_true")
     args = cli.parse_args()
     if args.source.is_dir():
         records = list(extract(args.source))
     else:
         with gzip.open(args.source, "rt") as f:
             records = [parse(line) for line in f]
-    cells = matrix(records)
+    cells = matrix(records, args.phases)
     require(not args.run or records[0]["workflow"] == args.run, "unexpected run")
     require(not args.commit or records[0]["commit"] == args.commit, "unexpected commit")
     if args.pack:

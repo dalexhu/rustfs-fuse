@@ -1,6 +1,6 @@
 # W17 · 有界并行分块复制
 
-[English](parallel.en.md) · [串行实验](client.zh-CN.md) · [耗时汇总](parallel.md) · [样本](parallel.jsonl) · [原生验证](https://github.com/dalexhu/rustfs-fuse/actions/runs/52404806181)
+[English](parallel.en.md) · [串行实验](client.zh-CN.md) · [耗时汇总](parallel.md) · [样本](parallel.jsonl) · [原生验证](https://github.com/dalexhu/rustfs-fuse/actions/runs/52404806181) · [自适应并发](adaptive.zh-CN.md)
 
 **并行复制继续限定在实验环境。** 六组均观察到四个并发复制请求。相对串行复制，端到端 p95 降低 11.58% 至 16.19%。相对整对象 PUT，N1 两轮分别降低 36.44% 和 26.33%，固定节点 A 上升 15.76% 和 8.39%，代理入口上升 11.56% 和 3.99%。两条集群路由均在第一轮超过 10% 上限，工作流比较步骤按预期失败。缩短复制耗时后，集群保存仍未在两轮稳定达标。
 

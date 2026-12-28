@@ -97,6 +97,63 @@ struct Workspace {
     next: u64,
     cleanup_failed: bool,
 }
+// Normal builds do not sample the clock or enable the scheduling experiment.
+struct Timer(#[cfg(feature = "lab-timing")] std::time::Instant);
+
+impl Timer {
+    fn start() -> Self {
+        Self(
+            #[cfg(feature = "lab-timing")]
+            std::time::Instant::now(),
+        )
+    }
+    fn ns(&self) -> u128 {
+        Self::start().since(self)
+    }
+    fn since(&self, earlier: &Self) -> u128 {
+        #[cfg(feature = "lab-timing")]
+        {
+            (self.0 - earlier.0).as_nanos()
+        }
+        #[cfg(not(feature = "lab-timing"))]
+        {
+            let _ = earlier;
+            0
+        }
+    }
+}
+
+#[derive(Default)]
+struct SyncTimes {
+    local: [u128; 3],
+    guards: u128,
+    prepare: u128,
+    intent: u128,
+    put: u128,
+    ack: u128,
+}
+
+struct Snapshot {
+    bytes: Vec<u8>,
+    digest: Option<String>,
+    times: [u128; 3],
+}
+
+fn snapshot(file: &File, size: usize) -> Result<Snapshot> {
+    let start = Timer::start();
+    file.sync_all().map_err(local)?;
+    let synced = Timer::start();
+    let mut bytes = vec![0; size];
+    file.read_exact_at(&mut bytes, 0).map_err(local)?;
+    let read = Timer::start();
+    let digest = cfg!(feature = "lab-timing").then(|| journal::digest(&bytes));
+    Ok(Snapshot {
+        bytes,
+        digest,
+        times: [synced.since(&start), read.since(&synced), read.ns()],
+    })
+}
+
 impl Workspace {
     fn id(&mut self) -> u64 {
         self.next += 1;
@@ -420,44 +477,74 @@ impl Workspace {
         n.changed(n.size.max(offset + len as u64));
         Ok(len as u32)
     }
-    fn publish(&self, id: u64, intent: &mut Intent) -> Result<String> {
+    fn publish(&self, id: u64, intent: &mut Intent, times: &mut SyncTimes) -> Result<String> {
         let tag = intent.base.clone();
         let key = intent.key.clone();
         let n = self.node(id)?;
         let f = n.staged()?;
-        f.sync_all().map_err(local)?;
-        let mut data = vec![0; n.size as usize];
-        f.read_exact_at(&mut data, 0).map_err(local)?;
+        let size = n.size as usize;
+        // The FUSE callback serializes edits. Only read-only guards may overlap
+        // the local snapshot. Keep the original order for rename and large files.
+        let overlap = cfg!(feature = "lab-timing")
+            && n.key == key
+            && size <= MAX_READ as usize
+            && std::env::var("RFF_SYNC_TRACE").as_deref() != Ok("serial");
         let prefix = format!("{key}/");
-        self.rt
-            .block_on(async {
-                // Rename separately checks both keys before entering publish.
-                let check = async {
-                    if n.key == key
-                        && let Some(base) = tag.as_deref()
-                    {
-                        self.store.plain_version(&key, base, n.base_size).await?;
-                    }
-                    Ok::<_, StoreError>(())
-                };
-                let (plain, page) = tokio::join!(
-                    check,
-                    self.store.list(List {
-                        prefix,
-                        delimiter: None,
-                        limit: 1,
-                        token: None,
-                    })
-                );
-                plain?;
-                let page = page?;
-                if !page.objects.is_empty() || page.truncated {
-                    return Err(StoreError::PreconditionFailed);
+        let guards = async {
+            let start = Timer::start();
+            // Rename separately checks both keys before entering publish.
+            let check = async {
+                if n.key == key
+                    && let Some(base) = tag.as_deref()
+                {
+                    self.store.plain_version(&key, base, n.base_size).await?;
                 }
-                Ok(())
-            })
-            .map_err(remote)?;
-        self.sending(id, intent, &data, Phase::Sending)?;
+                Ok::<_, StoreError>(())
+            };
+            let (plain, page) = tokio::join!(
+                check,
+                self.store.list(List {
+                    prefix,
+                    delimiter: None,
+                    limit: 1,
+                    token: None,
+                })
+            );
+            plain?;
+            let page = page?;
+            if !page.objects.is_empty() || page.truncated {
+                return Err(StoreError::PreconditionFailed);
+            }
+            Ok(start.ns())
+        };
+        let started = Timer::start();
+        let (draft, guards_ns) = if overlap {
+            let file = f.try_clone().map_err(local)?;
+            let (local_result, remote_result) = self.rt.block_on(async {
+                tokio::join!(
+                    tokio::task::spawn_blocking(move || snapshot(&file, size)),
+                    guards
+                )
+            });
+            (
+                local_result.map_err(|_| EIO)??,
+                remote_result.map_err(remote)?,
+            )
+        } else {
+            (
+                snapshot(f, size)?,
+                self.rt.block_on(guards).map_err(remote)?,
+            )
+        };
+        times.prepare = started.ns();
+        times.guards = guards_ns;
+        times.local = draft.times;
+        let data = draft.bytes;
+        // Outside the timing lab, hash only after the guards have passed.
+        let hash = draft.digest.unwrap_or_else(|| journal::digest(&data));
+        let started = Timer::start();
+        self.sending(id, intent, hash, Phase::Sending)?;
+        times.intent = started.ns();
         #[cfg(feature = "lab-multipart")]
         if let Some(base) = tag.as_deref()
             && n.key == key
@@ -482,11 +569,15 @@ impl Workspace {
             self.acknowledge(id, intent, etag.clone())?;
             return Ok(etag);
         }
+        let started = Timer::start();
         let tag = self
             .rt
             .block_on(self.store.put_version(&key, tag.as_deref(), data))
             .map_err(remote)?;
+        times.put = started.ns();
+        let started = Timer::start();
         self.acknowledge(id, intent, tag.clone())?;
+        times.ack = started.ns();
         Ok(tag)
     }
     fn commit(&mut self, id: u64) -> Result<()> {
@@ -498,12 +589,26 @@ impl Workspace {
             return Ok(());
         }
         let mut intent = self.intent(id, None)?;
-        let result = self.publish(id, &mut intent);
+        let mut times = SyncTimes::default();
+        let result = self.publish(id, &mut intent, &mut times);
         if let Err(e) = result {
             self.fail(id, &mut intent, e)
         }
         let result = result.and_then(|tag| {
+            let started = Timer::start();
             self.finish(id)?;
+            if cfg!(feature = "lab-timing")
+                && times.put > 0
+                && let Ok(mode) = std::env::var("RFF_SYNC_TRACE")
+                && matches!(mode.as_str(), "serial" | "overlap")
+            {
+                let finish = started.ns();
+                let [sync, read, hash] = times.local;
+                eprintln!(
+                    "sync_ns {mode} {sync} {read} {hash} {} {} {} {} {} {finish}",
+                    times.guards, times.prepare, times.intent, times.put, times.ack
+                );
+            }
             Ok(tag)
         });
         let n = self.edit(id)?;
@@ -580,7 +685,7 @@ impl Workspace {
         f.sync_all().map_err(local)?;
         let mut data = vec![0; self.node(id)?.size as usize];
         f.read_exact_at(&mut data, 0).map_err(local)?;
-        if let Err(e) = self.sending(id, &mut intent, &data, Phase::Deleting) {
+        if let Err(e) = self.sending(id, &mut intent, journal::digest(&data), Phase::Deleting) {
             self.edit(id)?.failed = Some(e);
             return Err(e);
         }
@@ -634,7 +739,7 @@ impl Workspace {
         self.stage(id)?;
         let src = self.node(id)?.tag.clone().ok_or(EIO)?;
         let mut intent = self.intent(id, Some(&to))?;
-        let new = match self.publish(id, &mut intent) {
+        let new = match self.publish(id, &mut intent, &mut SyncTimes::default()) {
             Ok(tag) => tag,
             Err(e) => {
                 if intent.phase == Phase::Sending || intent.phase == Phase::Cleanup {
@@ -771,7 +876,14 @@ mod tests {
             net::TcpListener,
             time::{Duration, timeout},
         };
-        for commit in [false, true] {
+        for (commit, damaged) in [(false, false), (true, false), (true, true)] {
+            // Without overlap a local error returns before any request is sent.
+            if damaged
+                && (!cfg!(feature = "lab-timing")
+                    || std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("serial"))
+            {
+                continue;
+            }
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let dir = tempfile::tempdir().unwrap();
             let mut ws = workspace(&dir).await;
@@ -784,6 +896,10 @@ mod tests {
             let operation = tokio::task::spawn_blocking(move || {
                 let result = if commit {
                     ws.install_empty_stage(id).unwrap();
+                    // A short local read must win over a simultaneous stale HEAD.
+                    if damaged {
+                        ws.edit(id).unwrap().size = 1;
+                    }
                     ws.commit(id)
                 } else {
                     ws.try_empty_stage(id).map(|_| ())
@@ -833,9 +949,12 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(result, Err(ESTALE));
+            assert_eq!(result, Err(if damaged { EIO } else { ESTALE }));
             assert_eq!(ws.disk(id).exists(), commit);
-            assert_eq!(ws.node(id).unwrap().size, if commit { 0 } else { 4 });
+            assert_eq!(
+                ws.node(id).unwrap().size,
+                if commit { u64::from(damaged) } else { 4 }
+            );
         }
     }
     #[tokio::test]

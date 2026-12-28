@@ -38,7 +38,16 @@ jobs:
             --run 52404628438 --commit bda14382a4b56edcf496222c4f9791627a09ac72 | diff - docs/w16/guards.md
           python3 -B lab/w17_client_check.py docs/w17/parallel.jsonl --parallel --report-only \
             --run 52404806181 --commit 93ff7ea9d915af1ded5afbbc3cb78d02f0772651 | diff - docs/w17/parallel.md
-      - name: Check isolated multipart feature
+          python3 -B lab/summarize_w16.py docs/w16/phases.jsonl.gz --phases --report-only \
+            --run 52407726618 --commit 0f02d557d5266319cb3edc518a1f27647a6fb2e9 | diff - docs/w16/phases.md
+          python3 -B lab/w17_client_check.py docs/w17/adaptive.jsonl --adaptive --report-only \
+            --run 52407923019 --commit a9b6ed9f3b502926eee59777f414b144dd022ab6 | diff - docs/w17/adaptive.md
+          python3 -B lab/write_diagnostics.py phases docs/w16/phases.jsonl.gz | diff - docs/w16/tails.md
+          python3 -B lab/write_diagnostics.py windows docs/w17/adaptive.jsonl | diff - docs/w17/windows.md
+          python3 -B lab/w17_client_check.py docs/w17/fresh.jsonl --adaptive --feedback 2 --report-only \
+            --run 52409456529 --commit a57202610bc36cc5e7a44f5d312b196f107479e0 | diff - docs/w17/fresh.md
+          python3 -B lab/write_diagnostics.py windows docs/w17/fresh.jsonl --feedback 2 | diff - docs/w17/fresh-windows.md
+      - name: Check isolated lab features
         run: |
-          cargo clippy --locked --offline --all-targets --features lab-multipart -- -D warnings
-          cargo test --locked --offline --features lab-multipart --lib
+          cargo clippy --locked --offline --all-targets --all-features -- -D warnings
+          cargo test --locked --offline --all-features --lib

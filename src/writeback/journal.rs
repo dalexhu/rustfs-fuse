@@ -37,7 +37,7 @@ pub(super) struct Intent {
     confirmed: Option<String>,
     errno: Option<i32>,
 }
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     use std::fmt::Write;
     let mut text = String::with_capacity(64);
     for b in Sha256::digest(bytes) {
@@ -111,11 +111,11 @@ impl Workspace {
         &self,
         id: u64,
         intent: &mut Intent,
-        bytes: &[u8],
+        hash: String,
         phase: Phase,
     ) -> Result<()> {
         intent.phase = phase;
-        intent.sha256 = Some(digest(bytes));
+        intent.sha256 = Some(hash);
         persist(&self.root, id, intent).map_err(local)
     }
     #[cfg(feature = "lab-multipart")]

@@ -29,5 +29,5 @@ gh workflow run native.yml --ref "$TEST_REF" -f suite=w17client
 gh run watch "$RUN_ID"
 work=$(mktemp -d)
 gh run download "$RUN_ID" -D "$work/raw"
-python3 -B lab/w17_client_check.py "$work/raw" --parallel --run "$RUN_ID" --commit "$TEST_SHA" --pack "$work/client.jsonl"
+python3 -B lab/w17_client_check.py "$work/raw" --adaptive --feedback 2 --run "$RUN_ID" --commit "$TEST_SHA" --pack "$work/client.jsonl"
 ```

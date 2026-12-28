@@ -98,5 +98,35 @@ class Evidence(unittest.TestCase):
                 matrix([dict(first, samples=broken)])
 
 
+class PhaseChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with gzip.open(Path(__file__).resolve().parents[1] / "docs/w16/phases.jsonl.gz", "rt") as f:
+            cls.records = [parse(line) for line in f]
+        cls.meta = next(m for m in cls.records if m["op"] == "empty")
+        cls.row = next(r for r in cls.meta["samples"] if r["variant"] == "serial")
+
+    def test_three_way_pairs(self):
+        cells = matrix(self.records, phases=True)
+        self.assertEqual(sum(len(v) for *_, variants in cells for v in variants.values()), 6480)
+        with self.assertRaises(ValueError):
+            matrix(self.records)
+
+    def test_reject_bad_phase(self):
+        for k, bad in (("guards", -1), ("hash", True), ("sync", "1"), ("ack", 0),
+                       ("prepare", 1), ("finish", self.row["ns"]["sync"])):
+            row = copy.deepcopy(self.row)
+            row["trace"][k] = bad
+            with self.subTest(field=k), self.assertRaises(ValueError):
+                sample(row, self.meta, row["size"], row["rep"], "serial", True)
+
+    def test_reject_impossible_serial_overlap(self):
+        row = copy.deepcopy(self.row)
+        t = row["trace"]
+        t["prepare"] = max(t["guards"], t["sync"] + t["read"] + t["hash"])
+        with self.assertRaises(ValueError):
+            sample(row, self.meta, row["size"], row["rep"], "serial", True)
+
+
 if __name__ == "__main__":
     unittest.main()

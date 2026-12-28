@@ -1,6 +1,6 @@
 # W17 · Bounded parallel multipart copy
 
-[中文](parallel.zh-CN.md) · [Serial experiment](client.en.md) · [Measurements](parallel.md) · [Samples](parallel.jsonl) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52404806181)
+[中文](parallel.zh-CN.md) · [Serial experiment](client.en.md) · [Measurements](parallel.md) · [Samples](parallel.jsonl) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52404806181) · [Adaptive concurrency](adaptive.en.md)
 
 **Keep parallel copy experimental.** All six route-round combinations reached four simultaneous copies. Total p95 fell 11.58–16.19% compared with serial copy. Compared with PUT, N1 improved 36.44% and 26.33%. A regressed 15.76% and 8.39%, and proxy regressed 11.56% and 3.99%. Both cluster routes exceeded 10% in round one. The workflow correctly failed the comparison step. Shorter copy latency alone did not bring cluster saves within budget across both rounds.
 

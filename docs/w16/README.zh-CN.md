@@ -68,6 +68,6 @@ work=$(mktemp -d "$PWD/dist/w16.XXXXXXXX")
 gh run download "$RUN_ID" -D "$work/raw" \
   --pattern 'N1-*' --pattern 'A-*' --pattern 'proxy-*' --pattern 'w16-binary'
 sha=$(gh run view "$RUN_ID" --json headSha --jq .headSha)
-python3 -B lab/summarize_w16.py "$work/raw" --run "$RUN_ID" --commit "$sha" \
+python3 -B lab/summarize_w16.py "$work/raw" --phases --run "$RUN_ID" --commit "$sha" \
   --pack "$work/raw.jsonl.gz" >"$work/summary.md"
 ```
