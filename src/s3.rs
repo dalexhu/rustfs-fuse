@@ -256,6 +256,27 @@ impl S3Store {
         }
         Ok(())
     }
+    // Retain a GET authorization check on truncation. A matching validator
+    // yields no body. If the endpoint ignores it, use normal conditional staging.
+    pub(crate) async fn can_skip_body(&self, key: &str, tag: &str) -> Result<bool> {
+        if !crate::file::strong_tag(tag) {
+            return Err(StoreError::InvalidResponse);
+        }
+        match self
+            .client
+            .get_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .if_none_match(tag)
+            .range("bytes=0-0")
+            .send()
+            .await
+        {
+            Err(e) if e.raw_response().is_some_and(|r| r.status().as_u16() == 304) => Ok(true),
+            Err(e) => Err(error(e)),
+            Ok(_) => Ok(false),
+        }
+    }
     pub(crate) async fn put_version(
         &self,
         key: &str,
@@ -349,3 +370,6 @@ impl S3Store {
         Ok(())
     }
 }
+
+#[cfg(all(target_os = "linux", feature = "lab-multipart"))]
+pub(crate) mod multipart;

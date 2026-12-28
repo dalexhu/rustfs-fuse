@@ -5,7 +5,7 @@ on:
       suite:
         type: choice
         description: Validation suite
-        options: [baseline, bench, faults, candidate, published, w15]
+        options: [baseline, bench, faults, candidate, published, w15, w16, w17, w17client]
         default: baseline
       digest:
         description: Reviewed alpha.2 SHA256 (published only)
@@ -17,10 +17,36 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       digest: ${{ steps.pin.outputs.digest }}
+      w16: ${{ steps.build16.outputs.sha }}
+      w17: ${{ steps.build17.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - id: build17
+        if: inputs.suite == 'w17client'
+        run: |
+          cargo build --locked --release --features lab-multipart --bin rustfs-fuse
+          cp target/release/rustfs-fuse w17
+          echo "sha=$(sha256sum w17 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: inputs.suite == 'w17client'
+        with:
+          name: w17-binary
+          path: w17
+          if-no-files-found: error
+      - id: build16
+        if: inputs.suite == 'w16'
+        run: |
+          cargo build --locked --release --bin rustfs-fuse
+          cp target/release/rustfs-fuse w16
+          echo "sha=$(sha256sum w16 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: inputs.suite == 'w16'
+        with:
+          name: w16-binary
+          path: w16
+          if-no-files-found: error
       - name: Build the candidate once
         if: inputs.suite == 'candidate'
         run: |
@@ -52,9 +78,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
-        route: ${{ fromJSON(inputs.suite == 'w15' && '["N1","A","proxy"]' || '["default"]') }}
-        group: ${{ fromJSON(inputs.suite == 'w15' && '["random","replace","spread","other"]' || '["default"]') }}
+        lane: ${{ fromJSON(inputs.suite == 'w17' && '["w17"]' || inputs.suite == 'w17client' && '["w17client"]' || inputs.suite == 'w16' && '["w16"]' || inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
+        route: ${{ fromJSON((inputs.suite == 'w17client' || inputs.suite == 'w15' || inputs.suite == 'w16') && '["N1","A","proxy"]' || '["default"]') }}
+        group: ${{ fromJSON(inputs.suite == 'w16' && '["safety","empty","short","rewrite","byte"]' || inputs.suite == 'w15' && '["random","replace","spread","other"]' || '["default"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -93,16 +119,78 @@ jobs:
         with:
           name: package
           path: dist/packages
+      - uses: actions/download-artifact@v4
+        if: inputs.suite == 'w16'
+        with:
+          name: w16-binary
+          path: dist/packages
+      - uses: actions/download-artifact@v4
+        if: inputs.suite == 'w17client'
+        with:
+          name: w17-binary
+          path: dist/packages
+      - name: Probe S3 multipart behavior on standalone and clustered RustFS
+        if: inputs.suite == 'w17'
+        run: |
+          mkdir -p dist
+          bash lab/native.sh --host-only >dist/host.txt
+          for round in 1 2; do
+            mkdir "dist/$round"
+            for route in N1 D1; do
+              bash lab/w17.sh "$route" >"dist/$round/$route.log"
+            done
+            python3 -B lab/w17_check.py "dist/$round" --pack "dist/$round/evidence.jsonl"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.suite == 'w17'
+        with:
+          name: w17
+          path: |
+            dist/host.txt
+            dist/*/*.log
+            dist/*/evidence.jsonl
+          if-no-files-found: error
+      - name: Enforce both S3 p95 limits after preserving the evidence
+        if: inputs.suite == 'w17'
+        run: |
+          result=0
+          for round in 1 2; do
+            python3 -B lab/w17_check.py "dist/$round/evidence.jsonl" --require-budget || result=1
+          done
+          exit "$result"
       - name: Download reference archives
+        if: inputs.suite != 'w17'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tags=(v0.1.0)
           if [[ "${{ matrix.lane }}" == legacy ]]; then tags+=(v0.2.0-alpha.1); fi
-          if [[ "${{ matrix.lane }}" == w15 ]]; then tags+=(v0.2.0-alpha.2); fi
+          if [[ "${{ matrix.lane }}" == w1* ]]; then tags+=(v0.2.0-alpha.2); fi
           for tag in "${tags[@]}"; do
             gh release download "$tag" -R dalexhu/rustfs-fuse -p '*.tar.gz' -D dist/packages
           done
+      - name: Exercise opt-in multipart copy
+        if: inputs.suite == 'w17client'
+        env:
+          W17_DIGEST: ${{ needs.package.outputs.w17 }}
+        run: bash lab/w17_client.sh "${{ matrix.route }}"
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.suite == 'w17client'
+        with:
+          name: ${{ matrix.route }}
+          path: dist/w17client/${{ matrix.route }}/
+          if-no-files-found: error
+      - name: Compare truncating opens with alpha.2
+        if: inputs.suite == 'w16'
+        env:
+          W16_DIGEST: ${{ needs.package.outputs.w16 }}
+        run: bash lab/w16.sh "${{ matrix.route }}" "${{ matrix.group }}" full
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.suite == 'w16'
+        with:
+          name: ${{ matrix.route }}-${{ matrix.group }}
+          path: dist/w16/${{ matrix.route }}-${{ matrix.group }}/
+          if-no-files-found: error
       - name: Measure alpha.2 amplification
         if: inputs.suite == 'w15'
         run: bash lab/w15.sh "${{ matrix.route }}" "${{ matrix.group }}" full
@@ -165,3 +253,32 @@ jobs:
             dist/raw.jsonl.gz
             dist/summary.md
           if-no-files-found: error
+  compare-writes:
+    needs: native
+    if: inputs.suite == 'w16' || inputs.suite == 'w17client'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist/raw
+      - name: Check both rounds and enforce the p95 limit
+        run: |
+          if [[ "${{ inputs.suite }}" == w16 ]]; then
+            check=lab/summarize_w16.py
+            pack=dist/checked.jsonl.gz
+          else
+            check=lab/w17_client_check.py
+            pack=dist/checked.jsonl
+          fi
+          python3 -B "$check" dist/raw --run "$GITHUB_RUN_ID" --commit "$GITHUB_SHA" --pack "$pack" | tee dist/comparison.md
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparison
+          path: |
+            dist/checked.jsonl*
+            dist/comparison.md

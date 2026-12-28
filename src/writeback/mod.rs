@@ -51,6 +51,8 @@ struct Node {
     dirty: bool,
     failed: Option<i32>,
     linked: bool,
+    #[cfg(feature = "lab-multipart")]
+    changes: crate::s3::multipart::Changes,
 }
 impl Node {
     fn new(key: String, dir: bool) -> Self {
@@ -66,6 +68,8 @@ impl Node {
             dirty: false,
             failed: None,
             linked: true,
+            #[cfg(feature = "lab-multipart")]
+            changes: Default::default(),
         }
     }
     fn changed(&mut self, size: u64) {
@@ -217,6 +221,61 @@ impl Workspace {
         }
         Ok(())
     }
+    fn create_stage(&self, id: u64) -> Result<File> {
+        OpenOptions::new()
+            .create_new(true)
+            .mode(0o600)
+            .read(true)
+            .write(true)
+            .open(self.disk(id))
+            .map_err(local)
+    }
+    // Preserve the original base size and ETag until the conditional PUT succeeds.
+    // The callbacks are serialized. Never install an empty file on a failed open.
+    fn try_empty_stage(&mut self, id: u64) -> Result<bool> {
+        let n = self.node(id)?;
+        let Some(tag) = n.tag.as_deref() else {
+            return Ok(false);
+        };
+        if n.dir
+            || n.size == 0
+            || n.file.is_some()
+            || n.dirty
+            || n.failed.is_some()
+            || !n.linked
+            || self.handles.values().any(|h| h.ino == id)
+        {
+            return Ok(false);
+        }
+        self.capacity(id, n.size)?;
+        self.plain(id)?;
+        if !self
+            .rt
+            .block_on(self.store.can_skip_body(&n.key, tag))
+            .map_err(remote)?
+        {
+            return Ok(false);
+        }
+        self.install_empty_stage(id)?;
+        Ok(true)
+    }
+    fn install_empty_stage(&mut self, id: u64) -> Result<()> {
+        let file = self.create_stage(id)?;
+        if let Err(code) = self.begin(id) {
+            drop(file);
+            if fs::remove_file(self.disk(id)).is_err() {
+                self.cleanup_failed = true;
+            }
+            self.edit(id)?.failed = Some(code);
+            return Err(code);
+        }
+        let n = self.edit(id)?;
+        n.file = Some(file);
+        #[cfg(feature = "lab-multipart")]
+        n.changes.invalidate();
+        n.changed(0);
+        Ok(())
+    }
     fn stage(&mut self, id: u64) -> Result<()> {
         let n = self.node(id)?;
         if n.dir {
@@ -228,13 +287,7 @@ impl Workspace {
         self.capacity(id, n.size)?;
         self.plain(id)?;
         let path = self.disk(id);
-        let f = OpenOptions::new()
-            .create_new(true)
-            .mode(0o600)
-            .read(true)
-            .write(true)
-            .open(&path)
-            .map_err(local)?;
+        let f = self.create_stage(id)?;
         let result = (|| {
             for start in (0..n.size).step_by(MAX_READ as usize) {
                 let end = (start + MAX_READ).min(n.size) - 1;
@@ -281,12 +334,15 @@ impl Workspace {
         if write && let Some(e) = self.node(id)?.failed {
             return Err(e);
         }
-        self.stage(id)?;
         if flags & libc::O_TRUNC != 0 {
             if !write {
                 return Err(libc::EACCES);
             }
-            self.resize(id, 0)?;
+            if !self.try_empty_stage(id)? {
+                self.resize(id, 0)?;
+            }
+        } else {
+            self.stage(id)?;
         }
         let fh = self.id();
         self.handles.insert(
@@ -322,6 +378,8 @@ impl Workspace {
             n.failed = Some(code);
             return Err(code);
         }
+        #[cfg(feature = "lab-multipart")]
+        n.changes.invalidate();
         n.changed(size);
         Ok(())
     }
@@ -351,6 +409,8 @@ impl Workspace {
             n.changed(n.size.max(offset + len as u64));
             return Err(ENOSPC);
         }
+        #[cfg(feature = "lab-multipart")]
+        n.changes.mark(offset as usize, len);
         n.changed(n.size.max(offset + len as u64));
         Ok(len as u32)
     }
@@ -381,6 +441,30 @@ impl Workspace {
             })
             .map_err(remote)?;
         self.sending(id, intent, &data, Phase::Sending)?;
+        #[cfg(feature = "lab-multipart")]
+        if let Some(base) = tag.as_deref()
+            && n.key == key
+            && n.size == n.base_size
+            && n.changes.eligible(data.len())
+            && self.store.lab_copy_enabled(&key)
+        {
+            let mut local_error = None;
+            let result = self.rt.block_on(self.store.replace_parts(
+                &key,
+                base,
+                &data,
+                n.changes,
+                |progress| {
+                    self.checkpoint_parts(id, intent, progress).map_err(|code| {
+                        local_error = Some(code);
+                        StoreError::InvalidResponse
+                    })
+                },
+            ));
+            let etag = result.map_err(|e| local_error.unwrap_or_else(|| remote(e)))?;
+            self.acknowledge(id, intent, etag.clone())?;
+            return Ok(etag);
+        }
         let tag = self
             .rt
             .block_on(self.store.put_version(&key, tag.as_deref(), data))
@@ -411,6 +495,10 @@ impl Workspace {
                 n.tag = Some(tag);
                 n.base_size = n.size;
                 n.dirty = false;
+                #[cfg(feature = "lab-multipart")]
+                {
+                    n.changes = Default::default();
+                }
                 Ok(())
             }
             Err(e) => {
@@ -695,6 +783,48 @@ mod tests {
         ws.discard(b);
         assert_eq!(fs::read(ws.disk(b)).unwrap(), b"partial");
         assert_eq!(ws.capacity(a, FILE_LIMIT + 1), Err(EFBIG));
+    }
+    #[tokio::test]
+    async fn truncate_intent_keeps_original_version_and_starts_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(&dir).await;
+        let mut n = Node::new("doc".into(), false);
+        n.tag = Some("\"old\"".into());
+        n.base_size = 12;
+        n.size = 12;
+        let id = ws.insert(n).unwrap();
+        assert_eq!(
+            ws.acquire(id, libc::O_RDONLY | libc::O_TRUNC),
+            Err(libc::EACCES)
+        );
+        assert!(!ws.disk(id).exists());
+        ws.install_empty_stage(id).unwrap();
+        let n = ws.node(id).unwrap();
+        assert!(n.dirty);
+        assert_eq!((n.size, n.base_size), (0, 12));
+        let file = fs::metadata(ws.disk(id)).unwrap();
+        assert_eq!((file.len(), file.permissions().mode() & 0o777), (0, 0o600));
+        let intent: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.path().join(format!("{id}.json"))).unwrap())
+                .unwrap();
+        assert_eq!(intent["base_size"], 12);
+        assert_eq!(intent["base"], "\"old\"");
+        assert_eq!(intent["phase"], "editing");
+        assert!(!ws.try_empty_stage(id).unwrap());
+    }
+    #[tokio::test]
+    async fn failed_truncate_journal_does_not_install_empty_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(&dir).await;
+        let mut n = Node::new("doc".into(), false);
+        n.size = 8;
+        let id = ws.insert(n).unwrap();
+        fs::write(dir.path().join(format!("{id}.next")), b"occupied").unwrap();
+        assert_eq!(ws.install_empty_stage(id), Err(EEXIST));
+        let n = ws.node(id).unwrap();
+        assert!(n.file.is_none() && !n.dirty && n.size == 8);
+        assert!(!ws.disk(id).exists());
+        assert_eq!(ws.commit(id), Err(EEXIST));
     }
     #[test]
     fn map_conflicts_and_permissions() {

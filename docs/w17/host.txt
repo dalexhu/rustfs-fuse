@@ -1,0 +1,15 @@
+{"attempt":1,"conclusion":"success","createdAt":"2026-12-28T22:37:29Z","headSha":"3c83023ac90f1108780893ddabd5402c42fea348","status":"completed","updatedAt":"2026-12-28T22:44:06Z","url":"https://github.com/dalexhu/rustfs-fuse/actions/runs/52400664124"}
+Linux 7.0.0-1020-azure x86_64
+Model name:                              AMD EPYC 7763 64-Core Processor
+runner=github-hosted arch=X64 vm=microsoft
+daemon=x86_64 kernel=7.0.0-1020-azure
+docker.io/rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
+amd64 sha256:a0b1b220ce65adf5d55400b551ce596a5fec85abd1c830e71d976cbdb16f569d
+sha256:731e5da6197ab36a70be97a3fc094e9b56958c2f6ec2c1386189c5817f28b249
+proxy=nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+450fd7c652803e1858e51c3687c2616adbfcf29170326e502977cd11bcea504a  lab/cluster.sh
+731a9be83944e44c70e654cbb3e0ec316ca94923ac35f8f457fd5323c05afee5  lab/lab_routes.py
+40b010aad352565a11f5a272181633beda1f345a4d6d56c3db7b9f2fad470062  lab/write_contract.py
+5d068c0fd83c3f9c008be248da8aba7aa0a6321c65e87b24f3e58c358bbdf5b2  lab/w17.sh
+9bbc5a5f280e382318da893b79962e291e37b91d183db6f5d53087ad4dc26774  lab/w17.py
+9b5229b854945e28ba04d7f04cf39356dc993bd4803e63e8529f5395eb6c238a  lab/w17_faults.py

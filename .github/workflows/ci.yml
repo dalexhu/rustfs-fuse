@@ -26,3 +26,15 @@ jobs:
           python3 -B lab/w12_test.py
           python3 -B lab/w15_test.py
           python3 -B lab/summarize_w15.py docs/w15/raw.jsonl.gz | diff - docs/w15/summary.md
+          python3 -B lab/w16_test.py
+          python3 -B lab/summarize_w16.py docs/w16/raw.jsonl.gz --report-only | diff - docs/w16/summary.md
+          python3 -B lab/w17_test.py
+          for stem in local native-1 native-2; do
+            python3 -B lab/w17_check.py "docs/w17/$stem.jsonl" | diff - "docs/w17/$stem.md"
+          done
+          python3 -B lab/w17_client_test.py
+          python3 -B lab/w17_client_check.py docs/w17/client.jsonl --report-only | diff - docs/w17/client.md
+      - name: Check isolated multipart feature
+        run: |
+          cargo clippy --locked --offline --all-targets --features lab-multipart -- -D warnings
+          cargo test --locked --offline --features lab-multipart --lib

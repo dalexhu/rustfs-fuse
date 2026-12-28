@@ -24,7 +24,7 @@ def traffic(name):
                 else "backup" if key.endswith("~") else "temporary")
         row = roles.setdefault(role, dict(download=0, upload=0, http=0, calls={}))
         code = int(code)
-        assert code < 300 or (code == 404 and method == "HEAD"), (method, code)
+        assert code < 300 or (method == "GET" and code == 304 and body == "0") or (code == 404 and method == "HEAD"), (method, code)
         call = method + str(code)
         row["calls"][call] = row["calls"].get(call, 0) + 1
         row["http"] += int(request) + int(response)
@@ -108,24 +108,25 @@ def trial(mount, stage, proc, op, size, rep, name, original):
                 logical=None if op in ("vim", "sed") else sum(len(x) for _, x in changes))
 
 
-group = os.environ["W15_GROUP"]
-mode = os.environ["W15_MODE"]
-assert mode in ("smoke", "full")
-for op, size in cases(group):
-    for rep in range(1 if mode == "smoke" else 33):
-        name = f"bench-{op}-{size}-{rep}"
-        original = b"a" * (size - 1) + b"\n"
-        if op != "create":
-            assert put(name, original) == 200
-        info = dict(run=bucket, route=os.environ["BENCH_ROUTE"], group=group,
-                    round=int(os.environ["W15_ROUND"]), mode=mode, digest=DIGEST)
-        try:
-            with session() as (mnt, stage, proc):
-                sleep(.025)
-                events.seek(0, 2)
-                row = trial(mnt, stage, proc, op, size, rep, name, original)
-            assert status(client.delete_object, Key=name) == 204
-        except Exception as exc:
-            print(json.dumps(dict(**info, op=op, size=size, rep=rep, failure=type(exc).__name__)))
-            raise
-        print(json.dumps(dict(**info, **row), separators=(",", ":")))
+if __name__ == "__main__":
+    group = os.environ["W15_GROUP"]
+    mode = os.environ["W15_MODE"]
+    assert mode in ("smoke", "full")
+    for op, size in cases(group):
+        for rep in range(1 if mode == "smoke" else 33):
+            name = f"bench-{op}-{size}-{rep}"
+            original = b"a" * (size - 1) + b"\n"
+            if op != "create":
+                assert put(name, original) == 200
+            info = dict(run=bucket, route=os.environ["BENCH_ROUTE"], group=group,
+                        round=int(os.environ["W15_ROUND"]), mode=mode, digest=DIGEST)
+            try:
+                with session() as (mnt, stage, proc):
+                    sleep(.025)
+                    events.seek(0, 2)
+                    row = trial(mnt, stage, proc, op, size, rep, name, original)
+                assert status(client.delete_object, Key=name) == 204
+            except Exception as exc:
+                print(json.dumps(dict(**info, op=op, size=size, rep=rep, failure=type(exc).__name__)))
+                raise
+            print(json.dumps(dict(**info, **row), separators=(",", ":")))

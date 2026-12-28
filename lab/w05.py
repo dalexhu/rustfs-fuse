@@ -33,12 +33,13 @@ def args(mount, stage):
 
 
 @contextmanager
-def session(dirty=False, readonly=False):
+def session(dirty=False, readonly=False, binary="/client"):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         mount, stage = root / "mnt", root / "stage"
         mount.mkdir()
         cmd = args(mount, stage)
+        cmd[0] = binary
         if readonly:
             cmd = cmd[:-3] + ["--read-only"]
         proc = subprocess.Popen(cmd, env=env)

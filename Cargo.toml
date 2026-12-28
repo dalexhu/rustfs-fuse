@@ -29,3 +29,6 @@ tokio = { version = "1", features = ["test-util", "io-util", "net"] }
 
 [profile.dev]
 debug = 0
+
+[features]
+lab-multipart = []

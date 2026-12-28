@@ -23,6 +23,9 @@ pub(super) enum Phase {
 #[serde(deny_unknown_fields)]
 pub(super) struct Intent {
     version: u8,
+    #[cfg(feature = "lab-multipart")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    multipart: Option<crate::s3::multipart::Progress>,
     endpoint: String,
     bucket: String,
     pub(super) key: String,
@@ -76,6 +79,8 @@ impl Workspace {
         let (endpoint, bucket) = self.store.identity();
         Ok(Intent {
             version: 1,
+            #[cfg(feature = "lab-multipart")]
+            multipart: None,
             endpoint: endpoint.into(),
             bucket: bucket.into(),
             key: target.unwrap_or(&n.key).into(),
@@ -111,6 +116,17 @@ impl Workspace {
     ) -> Result<()> {
         intent.phase = phase;
         intent.sha256 = Some(digest(bytes));
+        persist(&self.root, id, intent).map_err(local)
+    }
+    #[cfg(feature = "lab-multipart")]
+    pub(super) fn checkpoint_parts(
+        &self,
+        id: u64,
+        intent: &mut Intent,
+        progress: &crate::s3::multipart::Progress,
+    ) -> Result<()> {
+        intent.version = 2;
+        intent.multipart = Some(progress.clone());
         persist(&self.root, id, intent).map_err(local)
     }
     pub(super) fn fail(&self, id: u64, intent: &mut Intent, code: i32) {
@@ -238,7 +254,14 @@ pub async fn recover(root: PathBuf, out: PathBuf, store: Option<S3Store>) -> io:
             errors = true;
             continue;
         };
-        if intent.version != 1
+        #[cfg(feature = "lab-multipart")]
+        let supported = matches!(
+            (intent.version, intent.multipart.is_some()),
+            (1, false) | (2, true)
+        );
+        #[cfg(not(feature = "lab-multipart"))]
+        let supported = intent.version == 1;
+        if !supported
             || store
                 .as_ref()
                 .is_some_and(|s| s.identity() != (intent.endpoint.as_str(), intent.bucket.as_str()))
@@ -310,6 +333,8 @@ mod tests {
     fn record() -> Intent {
         Intent {
             version: 1,
+            #[cfg(feature = "lab-multipart")]
+            multipart: None,
             endpoint: "http://localhost/".into(),
             bucket: "lab".into(),
             key: "parent/中文".into(),
@@ -321,6 +346,36 @@ mod tests {
             confirmed: None,
             errno: None,
         }
+    }
+    #[tokio::test]
+    async fn multipart_export_requires_matching_schema_and_build() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("stage");
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        save(&dir.join("2.data"), b"draft").unwrap();
+        let mut value = serde_json::to_value(record()).unwrap();
+        value["phase"] = "sending".into();
+        value["sha256"] = digest(b"draft").into();
+        value["version"] = 2.into();
+        let path = dir.join("2.json");
+        save(&path, &serde_json::to_vec(&value).unwrap()).unwrap();
+        let bad = temp.path().join("bad");
+        assert!(recover(dir.clone(), bad, None).await.is_err());
+        value["multipart"] = serde_json::json!({
+            "step": "completing", "upload_id": "lab", "dirty_mask": 1,
+            "parts": ["a", "b"]
+        });
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let out = temp.path().join("export");
+        let result = recover(dir.clone(), out.clone(), None).await;
+        if cfg!(feature = "lab-multipart") {
+            result.unwrap();
+            assert_eq!(fs::read(out.join("2.data")).unwrap(), b"draft");
+        } else {
+            assert!(result.is_err());
+            assert!(!out.join("2.data").exists());
+        }
+        assert_eq!(fs::read(dir.join("2.data")).unwrap(), b"draft");
     }
     #[tokio::test]
     async fn export_uses_numeric_names_and_never_overwrites() {

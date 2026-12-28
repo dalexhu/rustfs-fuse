@@ -11,12 +11,20 @@ case $route in
   *) exit 2 ;;
 esac
 suite=${3:-W09}
-case $suite in W09|bench|faults|w15) ;; *) exit 2 ;; esac
+case $suite in W09|bench|faults|w15|w16|w17client) ;; *) exit 2 ;; esac
 echo "$suite $route $run"
 counts=$(docker volume create --label "$label")
 config=w05.conf
-if [[ $suite == w15 ]]; then config=w15.conf; fi
+if [[ $suite == w15 || $suite == w16 ]]; then config=w15.conf; fi
+if [[ $suite == w17client ]]; then config=w17_client.conf; fi
 sed "s/127.0.0.1:9000/127.0.0.1:$target/" "$config" > "$MC_CONFIG_DIR/count.conf"
+if [[ $suite == w16 && $W16_GROUP == safety ]]; then
+  sed -i.bak -e '/^http {/a\
+  map "$uri:$http_range" $deny { default 0; ~/denied:bytes= 1; }
+' -e '/location \/ {/a\
+      if ($deny) { return 403; }
+' "$MC_CONFIG_DIR/count.conf"
+fi
 docker run -d --label "$label" --network "container:$gateway" -v "$counts:/counts" \
   -v "$MC_CONFIG_DIR/count.conf:/etc/nginx/nginx.conf:ro" "$proxy" >/dev/null
 worker=$(docker run -d --platform linux/amd64 --label "$label" --tmpfs /scratch:size=2m,mode=1777 --device /dev/fuse --cap-add SYS_ADMIN \
@@ -53,7 +61,27 @@ grant read '"s3:GetObject","s3:GetObjectTagging"' '/*'
 grant write '"s3:PutObject","s3:PutObjectTagging","s3:DeleteObject"' '/*'
 if [[ $suite == W09 ]]; then check w05 unknown; fi
 grant version '"s3:GetBucketVersioning"' ''
-if [[ $suite == faults ]]; then
+if [[ $suite == w17client ]]; then
+  [[ $version == 0.2.0-alpha.2 && $W17_DIGEST =~ ^[a-f0-9]{64}$ ]]
+  grant parts '"s3:AbortMultipartUpload"' '/*'
+  grant pending '"s3:ListBucketMultipartUploads"' ''
+  docker exec -u 0 -e W17_DIGEST "$worker" sh -ec '
+    echo "$W17_DIGEST  /pkg/w17" | sha256sum -c -
+    rm /client
+    install -m755 /pkg/w17 /client
+  '
+  docker exec -u tester -e RFF_VERIFY_ALL=0 -e RUSTFS_FUSE_LAB_COPY=w17 -e W17_MODE -e W17_DIGEST \
+    -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" timeout 2100 python3 -Bu /lab/w17_client.py
+elif [[ $suite == w16 ]]; then
+  [[ $version == 0.2.0-alpha.2 && $W16_DIGEST =~ ^[a-f0-9]{64}$ ]]
+  docker exec -u 0 -e W16_DIGEST "$worker" sh -ec '
+    echo "$W16_DIGEST  /pkg/w16" | sha256sum -c -
+    rm /client
+    install -m755 /pkg/w16 /client
+  '
+  docker exec -u tester -e RFF_VERIFY_ALL=0 -e W16_GROUP -e W16_DIGEST -e W16_MODE -e W16_ROUND \
+    -e BENCH_ROUTE="$route" "$worker" timeout 2100 python3 -Bu /lab/w16.py
+elif [[ $suite == faults ]]; then
   source ./w10_control.sh
 elif [[ $suite == w15 ]]; then
   [[ $version == 0.2.0-alpha.2 ]]
