@@ -184,12 +184,19 @@ def matrix():
 
 if sys.argv[1] == "matrix":
     matrix()
-elif sys.argv[1] == "versioned":
+elif sys.argv[1] in ("versioned", "suspended", "unknown"):
+    mode = sys.argv[1]
+    if mode == "unknown":
+        assert client.list_objects_v2(Bucket=bucket)["KeyCount"] == 0
+    else:
+        assert client.get_bucket_versioning(Bucket=bucket)["Status"] == ("Enabled" if mode == "versioned" else "Suspended")
     with tempfile.TemporaryDirectory() as tmp:
         res = subprocess.run(args(tmp, Path(tmp).parent / "unused-stage"), env=env, timeout=10, capture_output=True)
-        assert res.returncode and b"versioned or suspended" in res.stderr
-        assert all(r[0] in ("GET", "HEAD") for r in audit())
-        print("PASS versioned bucket refused before mutation")
+        expected = b"cannot verify bucket versioning" if mode == "unknown" else b"versioned or suspended"
+        assert res.returncode and expected in res.stderr, res.stderr
+        rows = audit()
+        assert rows and all(r[0] in ("GET", "HEAD") for r in rows)
+        print("PASS", mode, "bucket refused before mutation")
 elif sys.argv[1] == "bench":
     bench()
 else:

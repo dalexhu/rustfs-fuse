@@ -1,0 +1,16 @@
+PASS 360 races
+PASS cleanup rff-f4e4c3845a7f7c6d
+W09 N1 rff-322ed84e3632be0b
+PASS rename before DELETE both keys contain saved bytes, after DELETE only destination
+PASS cleanup rff-322ed84e3632be0b
+W09 A rff-7b459ac16f08ff6b
+PASS rename before DELETE both keys contain saved bytes, after DELETE only destination
+PASS successful PUT backends 1
+PASS cleanup rff-7b459ac16f08ff6b
+W09 proxy rff-cc26655589e0a030
+PASS rename before DELETE both keys contain saved bytes, after DELETE only destination
+PASS successful PUT backends 4
+PASS cleanup rff-cc26655589e0a030
+Verified N1 rff-322ed84e3632be0b: 35 PASS lines
+Verified A rff-7b459ac16f08ff6b: 36 PASS lines
+Verified proxy rff-cc26655589e0a030: 36 PASS lines

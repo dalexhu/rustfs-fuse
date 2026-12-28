@@ -1,0 +1,40 @@
+W09 A rff-07c04de0681caa3b
+rustfs-fuse-v0.2.0-alpha.1-linux-x86_64.tar.gz: OK
+rustfs-fuse-v0.1.0-linux-x86_64.tar.gz: OK
+rustfs-fuse 0.2.0-alpha.1
+PASS unknown bucket refused before mutation
+PASS missing or conflicting modes rejected offline, read-only with write credentials sent no mutations
+PASS metadata user
+PASS metadata tags
+PASS metadata content
+PASS metadata cache
+PASS metadata encoding
+PASS metadata language
+PASS metadata disposition
+PASS metadata expires
+PASS mode and mtime visible in mount
+PASS Vim swap preserve and cleanup
+PASS Vim reports protected destination error
+PASS tag added after open blocks save and keeps draft
+PASS Vim backupcopy yes
+PASS Vim backupcopy no
+PASS sed -i and old descriptor
+PASS writer exclusion, local visibility, hole, sync, dup, limits
+PASS truncate, create, empty, unlink, cp, range boundary
+PASS 128 random writes and four byte-for-byte checkpoint reads
+PASS remount
+PASS partial edit never committed after quota failure
+PASS stale overwrite, delete, rename and conditional create
+PASS retained staged conflicts, nonzero shutdown
+PASS exported conflict and quota drafts
+PASS rename before DELETE both keys contain saved bytes, after DELETE only destination
+PASS 64 MiB, overflow unchanged c28d6eead4226ada3d11465af87065feb23d6e1621b52200209780486c245f37
+PASS replacement source and target
+PASS external delete, ESTALE, draft export
+PASS independent remount http://127.0.0.1:9104
+PASS write revoked (403), v0.1.0 read-only rollback
+PASS versioned bucket refused before mutation
+PASS suspended bucket refused before mutation
+PASS successful PUT backends 1
+PASS A complete, no remaining mounts
+PASS cleanup rff-07c04de0681caa3b

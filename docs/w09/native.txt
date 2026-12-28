@@ -1,0 +1,26 @@
+Model name:                              AMD EPYC 7763 64-Core Processor
+runner=github-hosted arch=X64 vm=microsoft
+daemon=x86_64 kernel=7.0.0-1020-azure
+amd64 sha256:a0b1b220ce65adf5d55400b551ce596a5fec85abd1c830e71d976cbdb16f569d
+sha256:731e5da6197ab36a70be97a3fc094e9b56958c2f6ec2c1386189c5817f28b249
+commit=5ba84ba868f425be229eef573f8341048e3e5c41
+version=0.2.0-alpha.1
+target=x86_64-unknown-linux-gnu
+A rff-07c04de0681caa3b "onlineDisks": 16, "standardSCParity": 4
+proxy rff-fa0c9b60a3f85832 "onlineDisks": 16, "standardSCParity": 4
+"onlineDisks": 16,
+"standardSCParity": 4,
+PASS ordered, stale delete after PUT, current delete, four 404s same_etag True metadata_etag True
+PASS 360 races
+PASS cleanup rff-4fdd5f2b7ea9a6fa
+| Pair / 节点对 | 200 + 412 | 200 + 409 | GET | HEAD |
+| --- | ---: | ---: | ---: | ---: |
+| AB | 60 | 0 | 240 | 240 |
+| AC | 60 | 0 | 240 | 240 |
+| AD | 60 | 0 | 240 | 240 |
+| BC | 60 | 0 | 240 | 240 |
+| BD | 60 | 0 | 240 | 240 |
+| CD | 60 | 0 | 240 | 240 |
+Verified N1 rff-9a1dfd91a7c4d33e: 35 PASS lines
+Verified A rff-07c04de0681caa3b: 36 PASS lines
+Verified proxy rff-fa0c9b60a3f85832: 36 PASS lines

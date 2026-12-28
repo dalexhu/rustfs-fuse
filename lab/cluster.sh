@@ -26,8 +26,10 @@ cleanup() {
 
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-echo "D1 $run"
+echo "lab=${1:-volumes} $run"
 docker network create --label "$label" "$run" >/dev/null
+start_cluster() {
+local n d i dest addr attempt drives paths vol conf
 case ${1:-volumes} in
   volumes) drives=1; paths=/data1 ;;
   memory) drives=4; paths='/data{1...4}' ;;
@@ -94,15 +96,42 @@ jq -e --argjson d "$drives" '
     ([.servers[].endpoint]|sort)==["node1:9000","node2:9000","node3:9000","node4:9000"] and
     all(.servers[]; .state=="online" and (.drives|length)==$d))
 ' "$MC_CONFIG_DIR/info" >/dev/null
+}
+if [[ ${1:-} == single && ${2:-} == N1 ]]; then
+  gateway=$(docker run -d --label "$label" --network "$run" -p 127.0.0.1::9000 \
+    -e RUSTFS_ACCESS_KEY -e RUSTFS_SECRET_KEY "$image")
+  addr=$(docker port "$gateway" 9000/tcp)
+  for attempt in {1..90}; do
+    if curl --max-time 2 -fs "http://$addr/health/ready" >/dev/null; then break; fi
+    sleep 1
+  done
+  export MC_HOST_lab="http://$RUSTFS_ACCESS_KEY:$RUSTFS_SECRET_KEY@$addr"
+else
+  start_cluster "$@"
+  gateway="$run-gw"
+fi
 mc mb "lab/$run" >/dev/null
 mc admin user add lab "$READER" "$READER_SECRET" >/dev/null
+case ${2:-} in
+  A|proxy|N1)
+    source ./w09.sh
+    exit 0 ;;
+
+  w08|'') ;;
+  *) exit 2 ;;
+esac
 cat >"$MC_CONFIG_DIR/policy" <<POLICY
 {"Version":"2012-10-17","Statement":[
 {"Effect":"Allow","Action":["s3:ListBucket","s3:GetBucketLocation","s3:GetBucketVersioning"],"Resource":["arn:aws:s3:::$run"]},
-{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectTagging","s3:PutObject","s3:DeleteObject"],"Resource":["arn:aws:s3:::$run/*"]}]}
+{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectTagging","s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload"],"Resource":["arn:aws:s3:::$run/*"]}]}
 POLICY
 mc admin policy create lab "$run" "$MC_CONFIG_DIR/policy" >/dev/null
 mc admin policy attach lab "$run" --user "$READER" >/dev/null
+if [[ ${2:-} == w08 ]]; then
+  docker run --rm --label "$label" --network "container:$run-gw" -v "$PWD:/lab:ro" \
+    -e RFF_LAYOUT=D1 -e BUCKET -e READER -e READER_SECRET -u tester "${RFF_TEST_IMAGE:-local/rff-m1:dev}" timeout 900 python3 -Bu /lab/w08.py
+  exit 0
+fi
 for i in 1 2 3 4 5; do
   data=$(openssl rand -hex 32)
   echo "$data" | mc --json pipe "n$i/$run/marker-$i" >/dev/null

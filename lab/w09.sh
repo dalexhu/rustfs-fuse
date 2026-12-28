@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Sourced only in the disposable cluster.sh lab with a fresh bucket.
+set -euo pipefail
+pkg=${RFF_PACKAGES:?directory containing verified alpha and stable downloads}
+test -d "$pkg"
+route=$2
+case $route in
+  N1) target=9000; routes=() ;;
+  A) target=9101; routes=(-e RFF_LAYOUT=D1 -e RFF_MOUNT=A) ;;
+  proxy) target=9105; routes=(-e RFF_LAYOUT=D1 -e RFF_MOUNT=proxy) ;;
+  *) exit 2 ;;
+esac
+echo "W09 $route $run"
+counts=$(docker volume create --label "$label")
+sed "s/127.0.0.1:9000/127.0.0.1:$target/" w05.conf > "$MC_CONFIG_DIR/count.conf"
+docker run -d --label "$label" --network "container:$gateway" -v "$counts:/counts" \
+  -v "$MC_CONFIG_DIR/count.conf:/etc/nginx/nginx.conf:ro" "$proxy" >/dev/null
+worker=$(docker run -d --platform linux/amd64 --label "$label" --device /dev/fuse --cap-add SYS_ADMIN \
+  --security-opt apparmor=unconfined --network "container:$gateway" \
+  -v "$counts:/counts:ro" -v "$PWD:/lab:ro" -v "$pkg:/pkg:ro" \
+  -e RFF_VERIFY_ALL=1 -e BUCKET -e READER -e READER_SECRET "${routes[@]}" "${RFF_TEST_IMAGE:-local/rff-w89:dev}" sleep infinity)
+docker exec -u 0 "$worker" sh -ec '
+  cd /pkg
+  echo "755fbe1d3a20b6d642b8e5cf430746cdfd8f21b16973ff51e62bba3dfab7b666  rustfs-fuse-v0.2.0-alpha.1-linux-x86_64.tar.gz" | sha256sum -c -
+  echo "2a2fb56e89b86492dead3998215004018066c84d12bb48d6666fdd3aa2f4c02c  rustfs-fuse-v0.1.0-linux-x86_64.tar.gz" | sha256sum -c -
+  for v in 0.1.0 0.2.0-alpha.1; do
+    tar -xzf rustfs-fuse-v$v-linux-x86_64.tar.gz -C /tmp
+  done
+  ln -s /tmp/rustfs-fuse-v0.2.0-alpha.1-linux-x86_64/rustfs-fuse /client
+  /client --version
+'
+check() {
+  docker exec -u tester "$worker" timeout 360 python3 -Bu "/lab/$1.py" "$2"
+}
+grant() {
+  echo '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":['"$2"'],"Resource":["arn:aws:s3:::'"$run$3"'"]}]}' > "$MC_CONFIG_DIR/$1.json"
+  mc admin policy create lab "$run-$1" "$MC_CONFIG_DIR/$1.json" >/dev/null
+  mc admin policy attach lab "$run-$1" --user "$READER" >/dev/null
+}
+grant list '"s3:ListBucket","s3:GetBucketLocation"' ''
+grant read '"s3:GetObject","s3:GetObjectTagging"' '/*'
+grant write '"s3:PutObject","s3:PutObjectTagging","s3:DeleteObject"' '/*'
+check w05 unknown
+grant version '"s3:GetBucketVersioning"' ''
+check w05 matrix
+check rust_editor matrix
+check rename_probe matrix
+check w09 boundary
+mc admin policy detach lab "$run-write" --user "$READER" >/dev/null
+check w09 rollback
+mc version enable "lab/$run" >/dev/null
+check w05 versioned
+mc version suspend "lab/$run" >/dev/null
+check w05 suspended
+docker exec -u tester "$worker" sh -ec '! grep -q " - fuse" /proc/self/mountinfo'
+if [[ $route != N1 ]]; then
+  docker logs "$gateway" 2>&1 | awk -v port="$target" '
+    $1==port && $2=="PUT" && $4==200 { backends[$3]=1 }
+    END {
+      if (port==9101 ? length(backends)!=1 : length(backends)<2) exit 1
+      print "PASS successful PUT backends",length(backends)
+    }'
+fi
+echo "PASS $route complete, no remaining mounts"

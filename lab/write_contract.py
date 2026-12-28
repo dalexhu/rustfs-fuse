@@ -13,9 +13,9 @@ bucket = os.environ["BUCKET"]
 assert bucket.startswith("rff-")
 
 
-def connect(role):
+def connect(role, route=None):
     return boto3.client(
-        "s3", endpoint_url=endpoint(role), region_name="us-east-1",
+        "s3", endpoint_url=endpoint(role, route), region_name="us-east-1",
         aws_access_key_id=os.environ["READER"], aws_secret_access_key=os.environ["READER_SECRET"],
         config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 0}),
     )
@@ -37,14 +37,30 @@ def put(key, data, **kw):
     return status(client.put_object, Key=key, Body=data, **kw)
 
 
-def read(key):
+def read_one(node, key):
     try:
-        r = reader.get_object(Bucket=bucket, Key=key)
+        r = node.get_object(Bucket=bucket, Key=key)
     except ClientError as err:
         if err.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
             return None
         raise
     return r["Body"].read()
+
+
+def direct_clients():
+    if os.getenv("RFF_LAYOUT") != "D1":
+        return [reader]
+    return [connect("READ", node) for node in "ABCD"]
+
+
+observers = direct_clients() if os.getenv("RFF_VERIFY_ALL") == "1" else [reader]
+
+
+def read(key):
+    data = read_one(observers[0], key)
+    for node in observers[1:]:
+        assert read_one(node, key) == data, f"first GET mismatch for {key}"
+    return data
 
 
 def version(key):

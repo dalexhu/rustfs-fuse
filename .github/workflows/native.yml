@@ -34,3 +34,14 @@ jobs:
           bash lab/cluster.sh memory
           bash lab/cluster.sh memory
           bash lab/cluster.sh volumes
+      - name: Prepare the W08 and W09 test image
+        run: docker build --platform linux/amd64 -t local/rff-w89:dev - <lab/Dockerfile.validation
+      - name: Download both published archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for tag in v0.2.0-alpha.1 v0.1.0; do
+            gh release download "$tag" -R dalexhu/rustfs-fuse -p '*.tar.gz' -D dist/packages
+          done
+      - name: Gate native FUSE writes on cross-node S3 tests
+        run: bash lab/validate_writes.sh

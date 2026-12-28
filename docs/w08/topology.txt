@@ -1,0 +1,45 @@
+lab=memory rff-f4e4c3845a7f7c6d
+{
+  "backend": {
+    "backendType": "Erasure",
+    "onlineDisks": 16,
+    "offlineDisks": 0,
+    "standardSCParity": 4,
+    "rrSCParity": 1,
+    "totalSets": [
+      1
+    ],
+    "totalDrivesPerSet": [
+      16
+    ]
+  },
+  "servers": [
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node2:9000",
+      "drives": 4
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node3:9000",
+      "drives": 4
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node4:9000",
+      "drives": 4
+    },
+    {
+      "state": "online",
+      "version": "2026-12-18T21:25:00+08:00@6fcef9a75",
+      "endpoint": "node1:9000",
+      "drives": 4
+    }
+  ]
+}
+PASS ordered, stale delete after PUT, current delete, four 404s same_etag True metadata_etag True
+PASS 360 races
+PASS cleanup rff-f4e4c3845a7f7c6d

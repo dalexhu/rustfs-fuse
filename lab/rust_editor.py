@@ -26,12 +26,13 @@ def fails(code, fn):
 
 
 @contextmanager
-def session(mount, stage, dirty=False):
+def session(mount, stage, dirty=False, quota=3, observer=None):
+    url = endpoint("MOUNT") if observer is None else f"http://127.0.0.1:{observer}"
     trace = stage.parent / "trace"
     with trace.open("w") as output:
         proc = subprocess.Popen(["/client", "mount", bucket, mount, "--endpoint",
-                             endpoint("MOUNT"), "--allow-http", "--experimental-read-write",
-                             "--staging-dir", stage, "--staging-mib", "3"], env=env, stderr=output)
+                             url, "--allow-http", "--experimental-read-write",
+                             "--staging-dir", stage, "--staging-mib", str(quota)], env=env, stderr=output)
     try:
         for _ in range(200):
             if os.path.ismount(mount):
@@ -82,6 +83,7 @@ def exercise(mount, stage, trace):
         os.fsync(fd)
         assert read("dir/doc") == b"edXt3\0\0\0Z"
         os.fsync(fd)
+        assert read("dir/doc") == b"edXt3\0\0\0Z"
         os.close(os.dup(fd))
         assert trace.read_text().count("lab PUT") == before + 1
         assert os.pwrite(fd, b"Y", 2) == 1
@@ -124,7 +126,7 @@ def exercise(mount, stage, trace):
     return expected
 
 
-with TemporaryDirectory() as root:
+def matrix(root):
     mount = Path(root) / "mount"
     mount.mkdir()
     stage = Path(root) / "stage"
@@ -170,3 +172,15 @@ with TemporaryDirectory() as root:
     assert {p.with_suffix(".key").read_text():p.read_bytes() for p in stage.glob("*.data")} == {
         "dir/doc": b"Qhort", "race": b"loser", "quota": b"partial"}
     print("PASS retained staged conflicts, nonzero shutdown")
+
+    if os.getenv("RFF_VERIFY_ALL"):
+        export = Path(root) / "export"
+        subprocess.run(["/client", "recover", "--staging-dir", stage, "--export-dir", export],
+                       check=True, stdout=subprocess.DEVNULL, timeout=20)
+        assert sorted(p.read_bytes() for p in export.glob("*.data")) == [b"Qhort", b"loser", b"partial"]
+        print("PASS exported conflict and quota drafts")
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as root:
+        matrix(root)

@@ -1,0 +1,2 @@
+FROM debian:13
+RUN apt-get update && apt-get install -y --no-install-recommends python3-boto3 fuse3 vim-nox ca-certificates && useradd -m tester && rm -rf /var/lib/apt/lists/*
