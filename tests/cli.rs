@@ -1,0 +1,80 @@
+use std::path::Path;
+use std::process::{Command, Output};
+fn check(dir: &Path, bucket: &str, url: &str, extra: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rustfs-fuse"))
+        .args(["mount", bucket])
+        .arg(dir)
+        .args(["--endpoint", url])
+        .args(extra)
+        .output()
+        .unwrap()
+}
+#[test]
+fn check_only_and_mountpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |extra: &[&str]| check(dir.path(), "bucket", "https://example.test", extra);
+    assert!(run(&["--check-config"]).status.success());
+    assert!(!run(&[]).status.success());
+    assert!(
+        !check(dir.path(), "", "https://example.test", &["--check-config"])
+            .status
+            .success()
+    );
+    assert!(!run(&["--check-config", "--region", ""]).status.success());
+    std::fs::write(dir.path().join(".hidden"), "x").unwrap();
+    assert!(!run(&["--check-config"]).status.success());
+    assert!(
+        !check(
+            &dir.path().join("missing"),
+            "bucket",
+            "https://example.test",
+            &["--check-config"]
+        )
+        .status
+        .success()
+    );
+}
+#[test]
+fn origins_and_redaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |url: &str| {
+        check(
+            dir.path(),
+            "bucket",
+            url,
+            &["--check-config", "--allow-http"],
+        )
+    };
+    for url in ["http://127.0.0.1:9000", "http://[::1]", "http://localhost/"] {
+        assert!(run(url).status.success());
+        assert!(
+            !check(dir.path(), "bucket", url, &["--check-config"])
+                .status
+                .success()
+        );
+    }
+    for url in [
+        "http://example.test",
+        "https://user:private-value@example.test",
+        "https://example.test/?private-value",
+        "https://example.test/#private-value",
+        "https://example.test/path/..",
+        "https:///missing",
+        "ftp://example.test",
+        "private-value",
+    ] {
+        let out = run(url);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("private-value"));
+    }
+}
+#[test]
+fn help() {
+    let help = Command::new(env!("CARGO_BIN_EXE_rustfs-fuse"))
+        .args(["mount", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--check-config"));
+}

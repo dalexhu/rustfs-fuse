@@ -2,7 +2,7 @@
 
 An independent Rust project to mount an existing RustFS bucket as a local directory through the S3 API.
 
-**M1 experiments for v0.1.0** · No S3 mount executable or release is available yet. This project is unaffiliated with the RustFS maintainers.
+**M2 development for v0.1.0** · No S3 mount executable or release is available yet. This project is unaffiliated with the RustFS maintainers.
 
 The first release targets read-only Linux mounts. An object called `reports/2026/data.csv` should appear at `<mountpoint>/reports/2026/data.csv`. Existing S3 clients keep using the same objects. The client needs no server changes or external metadata database.
 
@@ -18,9 +18,32 @@ See the [v0.1.x roadmap and release criteria (中文)](docs/roadmap.zh-CN.md).
 
 ## 中文简介
 
-rustfs-fuse 计划通过标准 S3 API 将已有的 RustFS 桶挂载为本地目录。首版聚焦 Linux 只读访问，保留原始对象和路径。项目处于 M1 技术验证阶段，尚无可安装版本。
+rustfs-fuse 计划通过标准 S3 API 将已有的 RustFS 桶挂载为本地目录。首版聚焦 Linux 只读访问，保留原始对象和路径。项目处于 M2 只读访问层开发阶段，尚无可安装版本。
 
 [竞品技术调研](docs/research.zh-CN.md) · [架构设计](docs/architecture.zh-CN.md) · [v0.1.0 开发任务](docs/v0.1.0.zh-CN.md)
+
+## M2 local configuration check
+
+With Rust 1.98.1, use an empty directory to check the CLI locally. The command does not load credentials, contact S3 or mount a filesystem. Omit credentials from the endpoint. Plain HTTP requires a loopback host and explicit opt-in.
+
+```sh
+mountpoint=$(mktemp -d)
+cargo run --locked -- mount example-bucket "$mountpoint" --endpoint http://127.0.0.1:9000 --allow-http --check-config
+rmdir "$mountpoint"
+cargo test --locked --all-targets
+```
+
+## S3 preflight
+
+With an existing AWS SDK credential profile or environment credentials for a **trusted** endpoint, use the following command to test bucket listing. Replace the example origin, region and bucket with your own. Never pass secrets in URLs or CLI arguments.
+
+```sh
+mountpoint=$(mktemp -d)
+cargo run --locked -- mount example-bucket "$mountpoint" --endpoint https://storage.example.org --region us-east-1 --check-s3
+rmdir "$mountpoint"
+```
+
+This invokes path-style ListObjectsV2 with a one-key limit. Success checks ListBucket permission only. For a disposable local test of GetObject, conditional ranges and credential rejection, build the lab image below and run `bash lab/s3.sh sdk`. The SDK lab uses a temporary bucket and separates the writer from the reader. See [M2 validation](docs/m2.zh-CN.md).
 
 ## M1 development checks
 

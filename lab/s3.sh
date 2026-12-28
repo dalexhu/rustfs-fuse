@@ -39,6 +39,43 @@ POLICY
 mc admin policy create lab "$run" "$MC_CONFIG_DIR/read.json" >/dev/null
 mc admin policy attach lab "$run" --user "$READER" >/dev/null
 echo "run=$run"
+if [[ ${1:-} == sdk ]]; then
+  volume=$(docker volume create)
+  docker run --rm -v "$PWD/..:/source:ro" -v "$volume:/fixtures" local/rff-m1:dev sh -ec '
+    mkdir /tmp/sdk && cd /tmp/sdk
+    cp -r /source/Cargo.* /source/rust-toolchain.toml /source/src /source/examples .
+    cargo build --locked --bin rustfs-fuse --example sdk_probe
+    cp target/debug/rustfs-fuse target/debug/examples/sdk_probe /fixtures/
+  '
+  seed() {
+    docker run --rm --network "container:$server" -v "$volume:/fixtures" -v "$PWD:/lab:ro" \
+      -e BUCKET -e READER -e READER_SECRET -e RUSTFS_ACCESS_KEY -e RUSTFS_SECRET_KEY \
+      local/rff-m1:dev python3 /lab/s3.py "$1"
+  }
+  reader() {
+    docker run --rm -u tester --network "container:$server" -v "$volume:/fixtures:ro" \
+      -e BUCKET -e READER -e READER_SECRET -e AWS_EC2_METADATA_DISABLED=true \
+      local/rff-m1:dev sh -ec '
+        export AWS_ACCESS_KEY_ID=$READER AWS_SECRET_ACCESS_KEY=$READER_SECRET
+        if [ "$1" = current ]; then
+          mkdir /tmp/mount
+          check() {
+            /fixtures/rustfs-fuse mount "$BUCKET" /tmp/mount --endpoint http://127.0.0.1:9000 --allow-http --check-s3
+          }
+          check
+          if (export AWS_SECRET_ACCESS_KEY=invalid; check) 2>/tmp/denied; then exit 1; fi
+          grep -q "S3 LIST failed" /tmp/denied
+          echo "invalid credentials rejected"
+        fi
+        exec /fixtures/sdk_probe "$1"
+      ' sh "$1"
+  }
+  seed sdk
+  reader current
+  seed replace
+  reader stale
+  exit 0
+fi
 if [[ ${1:-} == bench ]]; then
   out=${2:?absolute output directory required}
   mkdir "$out"

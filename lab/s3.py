@@ -1,6 +1,8 @@
 import hashlib
 import os
 import random
+import sys
+from pathlib import Path
 
 import boto3
 from botocore.config import Config
@@ -22,6 +24,11 @@ bucket = os.environ["BUCKET"]
 writer = client("RUSTFS_ACCESS_KEY", "RUSTFS_SECRET_KEY")
 reader = client("READER", "READER_SECRET")
 
+
+if "replace" in sys.argv:
+    for key, size in [("plain",65539), ("multi",5243213)]:
+        writer.put_object(Bucket=bucket, Key=key, Body=b"z"*size)
+    sys.exit(0)
 
 assert reader.list_objects_v2(Bucket=bucket)["KeyCount"] == 0
 try:
@@ -71,6 +78,11 @@ for key, length in [("plain", 65539), ("multi", 5 * 1024**2 + 333)]:
         assert (
             obj["ContentLength"] == 31 and obj["Body"].read() == data[start : end + 1]
         )
+    if "sdk" in sys.argv:
+        Path(f"/fixtures/{key}.etag").write_text(tag)
+        for start in (0,length-31):
+            Path(f"/fixtures/{key}.{start}").write_bytes(data[start:start+31])
+        continue
     writer.put_object(**args, Body=b"z" * length)
     try:
         reader.get_object(**args, Range="bytes=0-30", IfMatch=tag)
@@ -98,6 +110,9 @@ assert listing(Delimiter="/") == sorted(["a/" if k == "a/b" else k for k in keys
 assert listing(Prefix="a/") == ["a/b"]
 assert reader.get_object(Bucket=bucket, Key=keys[3])["Body"].read() == b"x"
 print("pagination, encoding, implicit directory OK")
+
+if "sdk" in sys.argv:
+    sys.exit(0)
 
 for i in range(32):
     writer.put_object(Bucket=bucket, Key=f"bench/{i}", Body=bytes([i]) * 4096)
