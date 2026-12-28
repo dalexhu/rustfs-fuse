@@ -1,0 +1,43 @@
+VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Nov 04 2026 22:12:34)
+sed (GNU sed) 4.9
+--- yes
+openat(AT_FDCWD<STAGE>, "doc", O_RDONLY) = 3<STAGE/doc>
+close(3<STAGE/doc>)       = 0
+openat(AT_FDCWD<STAGE>, "doc", O_RDONLY) = 3<STAGE/doc>
+close(3<STAGE/doc>)       = 0
+openat(AT_FDCWD<STAGE>, "doc", O_RDONLY) = 3<STAGE/doc>
+unlinkat(AT_FDCWD<STAGE>, "doc~", 0) = -1 ENOENT (No such file or directory)
+openat(AT_FDCWD<STAGE>, "doc~", O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, 0644) = 4<STAGE/doc~>
+fchown(4<STAGE/doc~>, -1, 1000) = 0
+write(4<STAGE/doc~>, "old\n", 4) = 4
+close(4<STAGE/doc~>)      = 0
+close(3<STAGE/doc>)       = 0
+openat(AT_FDCWD<STAGE>, "doc", O_WRONLY|O_CREAT, 0644) = 3<STAGE/doc>
+ftruncate(3<STAGE/doc>, 0) = 0
+write(3<STAGE/doc>, "new\n", 4) = 4
+fsync(3<STAGE/doc>)       = 0
+fchmod(3<STAGE/doc>, 0100644) = 0
+close(3<STAGE/doc>)       = 0
+unlinkat(AT_FDCWD<STAGE>, "doc~", 0) = 0
+--- no
+openat(AT_FDCWD<STAGE>, "doc", O_RDONLY) = 3<STAGE/doc>
+close(3<STAGE/doc>)       = 0
+openat(AT_FDCWD<STAGE>, "doc", O_RDONLY) = 3<STAGE/doc>
+close(3<STAGE/doc>)       = 0
+unlinkat(AT_FDCWD<STAGE>, "doc~", 0) = -1 ENOENT (No such file or directory)
+renameat(AT_FDCWD<STAGE>, "doc", AT_FDCWD<STAGE>, "doc~") = 0
+openat(AT_FDCWD<STAGE>, "doc", O_WRONLY|O_CREAT, 0644) = 3<STAGE/doc>
+ftruncate(3<STAGE/doc>, 0) = 0
+write(3<STAGE/doc>, "new\n", 4) = 4
+fsync(3<STAGE/doc>)       = 0
+fchmod(3<STAGE/doc>, 0100644) = 0
+close(3<STAGE/doc>)       = 0
+unlinkat(AT_FDCWD<STAGE>, "doc~", 0) = 0
+--- sed
+openat(AT_FDCWD<STAGE>, "doc", O_RDONLY) = 3<STAGE/doc>
+openat(AT_FDCWD<STAGE>, "./sedXXXXXX", O_RDWR|O_CREAT|O_EXCL, 0600) = 4<STAGE/sedXXXXXX>
+fchown(4<STAGE/sedXXXXXX>, 1000, 1000) = 0
+close(3<STAGE/doc>)       = 0
+write(4<STAGE/sedXXXXXX>, "new\n", 4) = 4
+close(4<STAGE/sedXXXXXX>) = 0
+renameat(AT_FDCWD<STAGE>, "./sedXXXXXX", AT_FDCWD<STAGE>, "doc") = 0

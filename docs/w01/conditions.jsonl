@@ -1,0 +1,12 @@
+{"op": "put", "create": 200, "duplicate": 412, "protected": true, "replace": 200, "stale": 412, "intact": true}
+{"op": "multipart", "create": 200, "duplicate": 412, "protected": true, "replace": 200, "stale": 412, "intact": true}
+{"op": "delete", "stale": 412, "intact": true, "current": 204, "gone": true}
+{"op": "create race", "pair": "PP", "single_winner": 10, "trials": 10}
+{"op": "replace race", "pair": "PP", "single_winner": 10, "trials": 10}
+{"op": "create race", "pair": "MM", "single_winner": 10, "trials": 10}
+{"op": "replace race", "pair": "MM", "single_winner": 10, "trials": 10}
+{"op": "create race", "pair": "PM", "single_winner": 10, "trials": 10}
+{"op": "replace race", "pair": "PM", "single_winner": 10, "trials": 10}
+{"op": "pwrite", "edits": 128, "truncate": 8192, "hole": 808, "sha256": "e4396d3049ed8eec34dc0c8570acc8b8332320d36f66a9dd4ecddaa704fba171"}
+{"op": "local replace", "external": false, "status": 200, "remote_verified": true, "local_verified": true}
+{"op": "local replace", "external": true, "status": 412, "remote_verified": true, "local_verified": true}

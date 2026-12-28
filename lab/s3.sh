@@ -41,6 +41,23 @@ POLICY
 mc admin policy create lab "$run" "$MC_CONFIG_DIR/read.json" >/dev/null
 mc admin policy attach lab "$run" --user "$READER" >/dev/null
 echo "run=$run"
+if [[ ${1:-} == write-contract || ${1:-} == editor-mount ]]; then
+  cat > "$MC_CONFIG_DIR/write.json" <<POLICY
+{"Version":"2012-10-17","Statement":[
+  {"Effect":"Allow","Action":["s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload"],"Resource":["arn:aws:s3:::$run/*"]}
+]}
+POLICY
+  mc admin policy create lab "$run-write" "$MC_CONFIG_DIR/write.json" >/dev/null
+  mc admin policy attach lab "$run-write" --user "$READER" >/dev/null
+  if [[ $1 == editor-mount ]]; then
+    docker run --rm --device /dev/fuse --cap-add SYS_ADMIN -u tester --network "container:$server" -v "$PWD:/lab:ro" \
+      -e BUCKET -e READER -e READER_SECRET local/rff-editor:dev timeout 90 python3 -u /lab/editor_mount.py
+    exit 0
+  fi
+  docker run --rm -u tester --network "container:$server" -v "$PWD:/lab:ro" \
+    -e BUCKET -e READER -e READER_SECRET local/rff-m1:dev timeout 90 python3 -u /lab/write_contract.py
+  exit 0
+fi
 if [[ ${1:-} == candidate ]]; then
   dir=${2:?absolute candidate directory required}
   expected=${3:?full candidate commit required}

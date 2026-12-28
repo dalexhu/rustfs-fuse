@@ -1,0 +1,6 @@
+{"vim_backupcopy": "yes", "verified": true}
+{"vim_backupcopy": "no", "verified": true}
+{"sed_replace": true}
+{"random_fsync": true, "rewrite_after_sync": true}
+{"conflict": "ESTALE", "remote_verified": true, "scratch_verified": true}
+{"stale_fsync": true, "stale_close": true, "local_verified": true}

@@ -1,0 +1,3 @@
+FROM local/rff-m1:dev
+RUN apt-get update && apt-get install -y --no-install-recommends vim-nox python3-fusepy strace && rm -rf /var/lib/apt/lists/*
+USER tester
