@@ -6,14 +6,18 @@ An independent Rust project to mount an existing RustFS bucket as a local direct
 
 The first release targets read-only Linux mounts. An object called `reports/2026/data.csv` should appear at `<mountpoint>/reports/2026/data.csv`. Existing S3 clients keep using the same objects. The client needs no server changes or external metadata database.
 
-## Experimental editor saves (source builds only)
+## v0.2.0-alpha.1 prerelease · experimental editor saves
+
+[Compatibility, measurements, upgrade and rollback (中文)](docs/w05/README.md) · [Recovery](docs/w04/README.md)
+
+Use an unversioned disposable bucket on standalone RustFS 1.1.0. Grant ListBucket and GetBucketVersioning on that bucket, plus GetObject, GetObjectTagging, PutObject and DeleteObject on its objects. A versioned, suspended or unverifiable bucket is refused in write mode. Use read-only mode on other deployments. The client does not detect cluster topology. A one-byte change to a 64 MiB file transfers 128 MiB of object data.
 
 The [W02/W03 lab and verification report](docs/w02-w03/README.md) covers the Linux Rust prototype. Use only a disposable single-node RustFS bucket with plain objects and one writer. This mode can overwrite and delete objects. Interrupted edits can be exported for manual recovery. Cross-key rename is not atomic. The v0.1.0 release stays read-only.
 
-After building from source, configure the SDK credentials for the disposable bucket and set `TEST_BUCKET` and `RUSTFS_ENDPOINT` (HTTPS). Choose an empty mountpoint and a new staging path in a trusted local directory.
+For a source build, configure the SDK credentials for the disposable bucket and set `TEST_BUCKET` and `RUSTFS_ENDPOINT` (HTTPS). Choose an empty mountpoint and a new staging path in a trusted local directory.
 
 ```sh
-work=$(mktemp -d)
+work=$(mktemp -d "$HOME/rff-test.XXXXXXXX")
 mkdir "$work/mnt"
 target/release/rustfs-fuse mount "$TEST_BUCKET" "$work/mnt" \
   --endpoint "$RUSTFS_ENDPOINT" --experimental-read-write \
@@ -61,7 +65,7 @@ cargo build --locked --release --bin rustfs-fuse
 install -Dm755 target/release/rustfs-fuse "$HOME/.local/bin/rustfs-fuse"
 ```
 
-Alternatively, download the Linux x86_64 GNU archive and SHA256SUMS from
+For the stable **read-only v0.1.0**, download the Linux x86_64 GNU archive and SHA256SUMS from
 [the release page](https://github.com/dalexhu/rustfs-fuse/releases/tag/v0.1.0) into the same directory.
 Use a recent glibc system with FUSE 3 and CA
 certificates. Debian 13 is the tested userspace. No kernel driver is bundled.

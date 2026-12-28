@@ -17,9 +17,11 @@ def cargo(*args):
     return subprocess.check_output(["cargo", *args], text=True)
 
 
-commit, output = sys.argv[1:]
+source, output = sys.argv[1:]
+kind = "tree" if source.startswith("tree:") else "commit"
+commit = source.removeprefix("tree:")
 if not re.fullmatch(r"[0-9a-f]{40}", commit):
-    sys.exit("expected full source commit")
+    sys.exit("expected full source identifier")
 target = "x86_64-unknown-linux-gnu"
 version = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
 name = f"rustfs-fuse-v{version}-linux-x86_64"
@@ -40,11 +42,13 @@ out.mkdir()
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     (root / "BUILDINFO").write_text(
-        f"version={version}\ncommit={commit}\ntarget={target}\n" +
+        f"version={version}\n{kind}={commit}\ntarget={target}\n" +
         subprocess.check_output(["rustc", "-Vv"], text=True)
     )
     files = {p: Path(p) for p in ["README.md", "LICENSE", "CHANGELOG.md"]}
     files.update({"rustfs-fuse": binary, "BUILDINFO": root / "BUILDINFO"})
+    for doc in ("docs/w05/README.md", "docs/w05/summary.md", "docs/w05/raw.jsonl", "docs/w04/README.md", "docs/w02-w03/README.md"):
+        files[doc] = Path(doc)
     inventory = []
     for pkg in metadata["packages"]:
         key = f"{pkg['name']} v{pkg['version']}"

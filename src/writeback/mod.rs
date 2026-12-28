@@ -585,6 +585,12 @@ pub async fn serve(store: S3Store, mount: PathBuf, stage: PathBuf, quota: u64) -
             .file_name()
             .ok_or_else(|| io::Error::other("invalid staging path"))?,
     );
+    store.check_unversioned().await.map_err(|err| match err {
+        StoreError::Service(501) => io::Error::other("versioned or suspended bucket unsupported"),
+        _ => io::Error::other(
+            "cannot verify bucket versioning, check GetBucketVersioning permission",
+        ),
+    })?;
     let mut workspace = Workspace {
         store,
         rt: Handle::current(),

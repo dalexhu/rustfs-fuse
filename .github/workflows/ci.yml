@@ -21,3 +21,5 @@ jobs:
           for suite in docs/t05 docs/t20; do
             python3 lab/summarize.py "$suite" | diff - "$suite/summary.md"
           done
+          python3 lab/summarize_p05.py docs/p05/raw.jsonl | diff - docs/p05/summary.md
+          python3 lab/summarize_w05.py docs/w05/raw.jsonl | diff - docs/w05/summary.md

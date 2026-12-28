@@ -242,6 +242,20 @@ impl S3Store {
     pub(crate) fn identity(&self) -> (&str, &str) {
         (&self.endpoint, &self.bucket)
     }
+    // The alpha only supports unversioned buckets. Never probe by writing data.
+    pub(crate) async fn check_unversioned(&self) -> Result<()> {
+        let state = self
+            .client
+            .get_bucket_versioning()
+            .bucket(&self.bucket)
+            .send()
+            .await
+            .map_err(error)?;
+        if state.status().is_some() {
+            return Err(StoreError::Service(501));
+        }
+        Ok(())
+    }
     pub(crate) async fn put_version(
         &self,
         key: &str,
@@ -297,6 +311,20 @@ impl S3Store {
         }
         if head.metadata().is_some_and(|v| !v.is_empty())
             || head.version_id().is_some()
+            || head.missing_meta().unwrap_or_default() != 0
+            || head.content_language().is_some()
+            || head.website_redirect_location().is_some()
+            || head.expires_string().is_some()
+            || head.object_lock_mode().is_some()
+            || head.object_lock_retain_until_date().is_some()
+            || head.object_lock_legal_hold_status().is_some()
+            || head
+                .storage_class()
+                .is_some_and(|s| s.as_str() != "STANDARD")
+            || head.sse_customer_algorithm().is_some()
+            || head.replication_status().is_some()
+            || head.restore().is_some()
+            || head.archive_status().is_some()
             || head.content_encoding().is_some()
             || head.content_disposition().is_some()
             || head.cache_control().is_some()

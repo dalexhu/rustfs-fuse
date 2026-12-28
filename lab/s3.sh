@@ -31,7 +31,10 @@ export MC_HOST_lab="http://$RUSTFS_ACCESS_KEY:$RUSTFS_SECRET_KEY@${endpoint#http
 mc mb "lab/$run" >/dev/null
 mc admin user add lab "$READER" "$READER_SECRET" >/dev/null
 bucket_actions='"s3:ListBucket","s3:GetBucketLocation"'
-if [[ ${1:-} == candidate ]]; then bucket_actions='"s3:ListBucket"'; fi
+if [[ ${1:-} == candidate ]]; then bucket_actions='"s3:ListBucket","s3:GetBucketVersioning"'; fi
+if [[ ${1:-} == rust-editor || ${1:-} == recovery || ${1:-} == w05 ]]; then
+  bucket_actions+=',"s3:GetBucketVersioning"'
+fi
 cat > "$MC_CONFIG_DIR/read.json" <<POLICY
 {"Version":"2012-10-17","Statement":[
   {"Effect":"Allow","Action":[$bucket_actions],"Resource":["arn:aws:s3:::$run"]},
@@ -41,9 +44,10 @@ POLICY
 mc admin policy create lab "$run" "$MC_CONFIG_DIR/read.json" >/dev/null
 mc admin policy attach lab "$run" --user "$READER" >/dev/null
 echo "run=$run"
-if [[ ${1:-} == write-contract || ${1:-} == editor-mount || ${1:-} == rust-editor || ${1:-} == recovery ]]; then
+if [[ ${1:-} == write-contract || ${1:-} == editor-mount || ${1:-} == rust-editor || ${1:-} == recovery || ${1:-} == w05 ]]; then
   extra=''
   if [[ $1 == rust-editor || $1 == recovery ]]; then extra=',"s3:GetObjectTagging"'; fi
+  if [[ $1 == w05 ]]; then extra=',"s3:GetObjectTagging","s3:PutObjectTagging"'; fi
   cat > "$MC_CONFIG_DIR/write.json" <<POLICY
 {"Version":"2012-10-17","Statement":[
   {"Effect":"Allow","Action":["s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload"$extra],"Resource":["arn:aws:s3:::$run/*"]}
@@ -51,6 +55,22 @@ if [[ ${1:-} == write-contract || ${1:-} == editor-mount || ${1:-} == rust-edito
 POLICY
   mc admin policy create lab "$run-write" "$MC_CONFIG_DIR/write.json" >/dev/null
   mc admin policy attach lab "$run-write" --user "$READER" >/dev/null
+  if [[ $1 == w05 ]]; then
+    test -x "${RFF_BIN_DIR:?absolute Linux binary directory}/rustfs-fuse"
+    volume=$(docker volume create)
+    proxy=$(docker run -d --network "container:$server" -v "$volume:/counts" -v "$PWD/w05.conf:/etc/nginx/nginx.conf:ro" nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce nginx -g 'daemon off;')
+    run_editor_lab() {
+      docker run --rm --device /dev/fuse --cap-add SYS_ADMIN -u tester --network "container:$server" \
+        -v "$volume:/counts:ro" -v "$PWD:/lab:ro" -v "$RFF_BIN_DIR/rustfs-fuse:/client:ro" \
+        -e BUCKET -e READER -e READER_SECRET local/rff-editor:dev timeout 600 python3 -u /lab/w05.py "$1"
+    }
+    run_editor_lab "${2:-matrix}"
+    if [[ ${2:-matrix} == matrix ]]; then
+      mc version enable "lab/$run" >/dev/null
+      run_editor_lab versioned
+    fi
+    exit 0
+  fi
   if [[ $1 == recovery ]]; then
     test -x "${RFF_BIN_DIR:?absolute Linux binary directory}/rustfs-fuse"
     worker=$(docker run -d --device /dev/fuse --cap-add SYS_ADMIN -u tester --network "container:$server" \
@@ -89,11 +109,19 @@ POLICY
 fi
 if [[ ${1:-} == candidate ]]; then
   dir=${2:?absolute candidate directory required}
-  expected=${3:?full candidate commit required}
-  [[ "$expected" =~ ^[a-f0-9]{40}$ ]]
+  expected=${3:?full source commit or tree:ID required}
+  [[ "$expected" =~ ^(tree:)?[a-f0-9]{40}$ ]]
+  case $expected in
+    tree:*) identity="tree=${expected#tree:}" ;;
+    *) identity="commit=$expected" ;;
+  esac
+  stable=${4:?directory with verified v0.1.0 archive required}
+  version=$(python3 -c 'import tomllib;print(tomllib.load(open("../Cargo.toml","rb"))["package"]["version"])')
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.]+)?$ ]]
   test -f "$dir/SHA256SUMS"
+  test -f "$stable/rustfs-fuse-v0.1.0-linux-x86_64.tar.gz"
   worker=$(docker run -d --platform linux/amd64 --device /dev/fuse --cap-add SYS_ADMIN \
-    --network "container:$server" -v "$dir:/package:ro" -v "$PWD/candidate.sh:/test.sh:ro" \
+    --network "container:$server" -v "$dir:/package:ro" -v "$stable:/stable:ro" -v "$PWD:/lab:ro" \
     debian:13 sleep infinity)
   docker exec "$worker" sh -ec '
     test "$(uname -m)" = x86_64
@@ -101,23 +129,40 @@ if [[ ${1:-} == candidate ]]; then
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends fuse3 ca-certificates >/dev/null
     useradd -m tester
-    cd /package
-    grep -Ex "[0-9a-f]{64}  rustfs-fuse-v0[.]1[.]0-linux-x86_64[.]tar[.]gz" SHA256SUMS
-    sha256sum -c SHA256SUMS
+    cd /stable
+    echo "2a2fb56e89b86492dead3998215004018066c84d12bb48d6666fdd3aa2f4c02c  rustfs-fuse-v0.1.0-linux-x86_64.tar.gz" | sha256sum -c -
     tar -xzf rustfs-fuse-v0.1.0-linux-x86_64.tar.gz -C /tmp
-    cd /tmp/rustfs-fuse-v0.1.0-linux-x86_64
-    grep -Fx "commit=$1" BUILDINFO
-    grep -Fx "version=0.1.0" BUILDINFO
+    cd /package
+    name=rustfs-fuse-v$2-linux-x86_64
+    test "$(cut -c67- SHA256SUMS)" = "$name.tar.gz"
+    sha256sum -c SHA256SUMS
+    tar -xzf "$name.tar.gz" -C /tmp
+    cd "/tmp/$name"
+    grep -Fx "$1" BUILDINFO
+    grep -Fx "version=$2" BUILDINFO
     grep -Fx "target=x86_64-unknown-linux-gnu" BUILDINFO
-    test -s LICENSE && test -s THIRD_PARTY.txt || exit 1
-  ' sh "$expected"
+    for file in LICENSE THIRD_PARTY.txt docs/w05/README.md docs/w04/README.md; do test -s "$file"; done
+    ln -s "$PWD/rustfs-fuse" /client
+  ' sh "$identity" "$version"
   smoke_package() {
-    docker exec -u tester -e BUCKET -e READER -e READER_SECRET "$worker" timeout 60 sh /test.sh "$1"
+    docker exec -u tester -e BUCKET -e READER -e READER_SECRET "$worker" timeout 60 sh /lab/candidate.sh "$1" "$2" "${3:-nested/test file}"
   }
-  smoke_package empty
+  smoke_package empty "$version"
   openssl rand -out "$MC_CONFIG_DIR/blob" 1048601
   mc cp "$MC_CONFIG_DIR/blob" "lab/$run/nested/test file" >/dev/null
-  smoke_package "$(openssl dgst -sha256 "$MC_CONFIG_DIR/blob" | awk '{print $NF}')"
+  digest=$(openssl dgst -sha256 "$MC_CONFIG_DIR/blob" | awk '{print $NF}')
+  smoke_package "$digest" 0.1.0
+  smoke_package "$digest" "$version"
+  cat > "$MC_CONFIG_DIR/editor.json" <<POLICY
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:DeleteObject","s3:GetObjectTagging"],"Resource":["arn:aws:s3:::$run/*"]}]}
+POLICY
+  mc admin policy create lab "$run-editor" "$MC_CONFIG_DIR/editor.json" >/dev/null
+  mc admin policy attach lab "$run-editor" --user "$READER" >/dev/null
+  docker exec "$worker" sh -ec 'DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends python3-boto3 vim-nox >/dev/null'
+  docker exec -u tester -e BUCKET -e READER -e READER_SECRET "$worker" timeout 180 python3 -u /lab/rust_editor.py
+  mc admin policy detach lab "$run-editor" --user "$READER" >/dev/null
+  smoke_package "$digest" 0.1.0
+  smoke_package "$(mc cat "lab/$run/random" | openssl dgst -sha256 | awk '{print $NF}')" 0.1.0 random
   exit 0
 fi
 if [[ ${1:-} =~ ^(sdk|directory|metadata|coalesce|read|faults)$ ]]; then
