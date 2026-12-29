@@ -5,7 +5,7 @@ on:
       suite:
         type: choice
         description: Validation suite
-        options: [baseline, bench, faults, candidate, published, w15, w16, w17, w17client, server, smart, sweep, compact, minimal, small, wave, retire, data, dsync]
+        options: [baseline, bench, faults, candidate, published, w15, w16, w17, w17client, server, smart, sweep, compact, minimal, small, wave, retire, data, dsync, paired]
         default: baseline
       digest:
         description: Reviewed alpha.2 SHA256 (published only)
@@ -36,13 +36,13 @@ jobs:
           path: w17
           if-no-files-found: error
       - id: build16
-        if: (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data')
+        if: (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired')
         run: |
           cargo build --locked --release --features lab-timing --bin rustfs-fuse
           cp target/release/rustfs-fuse w16
           echo "sha=$(sha256sum w16 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data')
+        if: (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired')
         with:
           name: w16-binary
           path: w16
@@ -78,9 +78,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON((inputs.suite == 'server' || inputs.suite == 'sweep') && '["server"]' || inputs.suite == 'w17' && '["w17"]' || (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal' || inputs.suite == 'wave' || inputs.suite == 'dsync') && '["w17client"]' || (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data') && '["w16"]' || inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
-        route: ${{ fromJSON(((inputs.suite == 'server' || inputs.suite == 'sweep') || (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal' || inputs.suite == 'wave' || inputs.suite == 'dsync') || inputs.suite == 'w15' || (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data')) && '["N1","A","proxy"]' || '["default"]') }}
-        group: ${{ fromJSON((inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data') && '["safety","empty","short","rewrite","byte"]' || inputs.suite == 'w15' && '["random","replace","spread","other"]' || '["default"]') }}
+        lane: ${{ fromJSON((inputs.suite == 'server' || inputs.suite == 'sweep') && '["server"]' || inputs.suite == 'w17' && '["w17"]' || (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal' || inputs.suite == 'wave' || inputs.suite == 'dsync') && '["w17client"]' || (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired') && '["w16"]' || inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
+        route: ${{ fromJSON(((inputs.suite == 'server' || inputs.suite == 'sweep') || (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal' || inputs.suite == 'wave' || inputs.suite == 'dsync') || inputs.suite == 'w15' || (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired')) && '["N1","A","proxy"]' || '["default"]') }}
+        group: ${{ fromJSON((inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired') && '["safety","empty","short","rewrite","byte"]' || inputs.suite == 'w15' && '["random","replace","spread","other"]' || '["default"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -139,7 +139,7 @@ jobs:
           name: package
           path: dist/packages
       - uses: actions/download-artifact@v4
-        if: (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data')
+        if: (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired')
         with:
           name: w16-binary
           path: dist/packages
@@ -201,13 +201,23 @@ jobs:
           path: dist/w17client/${{ matrix.route }}/
           if-no-files-found: error
       - name: Compare truncating opens with alpha.2
-        if: (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data')
+        if: (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired')
         env:
-          W16_POLICY: ${{ inputs.suite == 'data' && 'data' || inputs.suite == 'retire' && 'retire' || inputs.suite == 'small' && 'eager' || 'pipeline' }}
+          W16_POLICY: ${{ inputs.suite == 'paired' && 'paired' || inputs.suite == 'data' && 'data' || inputs.suite == 'retire' && 'retire' || inputs.suite == 'small' && 'eager' || 'pipeline' }}
           W16_DIGEST: ${{ needs.package.outputs.w16 }}
         run: bash lab/w16.sh "${{ matrix.route }}" "${{ matrix.group }}" full
+      - name: Verify directory cookies and throttled upload
+        if: inputs.suite == 'paired' && matrix.route == 'N1' && matrix.group == 'safety'
+        env:
+          W16_POLICY: serial
+          W16_DIGEST: ${{ needs.package.outputs.w16 }}
+        run: |
+          bash lab/w16.sh N1 regression smoke
+          grep -Fx 'scan deleted 600 remaining 0' dist/w16/N1-regression/1.log
+          grep '^slow PUT seconds ' dist/w16/N1-regression/1.log
+          grep -Fx 'PASS cleanup '$(head -1 dist/w16/N1-regression/1.log | cut -d' ' -f2) dist/w16/N1-regression/1.log
       - uses: actions/upload-artifact@v4
-        if: always() && (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data')
+        if: always() && (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired')
         with:
           name: ${{ matrix.route }}-${{ matrix.group }}
           path: dist/w16/${{ matrix.route }}-${{ matrix.group }}/
@@ -276,7 +286,7 @@ jobs:
           if-no-files-found: error
   compare-writes:
     needs: native
-    if: contains(fromJSON('["w16","w17client","server","smart","compact","sweep","minimal","small","retire","wave","data","dsync"]'), inputs.suite)
+    if: contains(fromJSON('["w16","w17client","server","smart","compact","sweep","minimal","small","retire","wave","data","dsync","paired"]'), inputs.suite)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -288,11 +298,12 @@ jobs:
       - name: Validate both rounds and enforce client p95 limits
         run: |
           args=()
-          if [[ "${{ inputs.suite }}" == w16 || "${{ inputs.suite }}" == small || "${{ inputs.suite }}" == retire || "${{ inputs.suite }}" == data ]]; then
+          if [[ "${{ inputs.suite }}" == w16 || "${{ inputs.suite }}" == small || "${{ inputs.suite }}" == retire || "${{ inputs.suite }}" == data || "${{ inputs.suite }}" == paired ]]; then
             args=(--pipeline)
             if [[ "${{ inputs.suite }}" == small ]]; then args=(--small); fi
             if [[ "${{ inputs.suite }}" == retire ]]; then args=(--retire); fi
             if [[ "${{ inputs.suite }}" == data ]]; then args=(--data); fi
+            if [[ "${{ inputs.suite }}" == paired ]]; then args=(--paired); fi
             check=lab/summarize_w16.py
             pack=dist/checked.jsonl.gz
           elif [[ "${{ inputs.suite }}" == sweep || "${{ inputs.suite }}" == compact || "${{ inputs.suite }}" == minimal || "${{ inputs.suite }}" == wave || "${{ inputs.suite }}" == dsync ]]; then

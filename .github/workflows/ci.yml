@@ -82,6 +82,12 @@ jobs:
             --commit b56a32368cbe343304aa07793960ac5fbb48568f | diff - docs/w17/dsync.md
           python3 -B lab/edit_check.py | diff - docs/w17/dsync-matched.md
           python3 -B lab/tail_test.py
+          python3 -B lab/summarize_w16.py docs/w16/paired.jsonl.gz --paired --report-only \
+            --run 52428473229 --commit 91f55b78c4077c2fc0dff822d1e48cdef8765954 | diff - docs/w16/paired.md
+          python3 -B lab/pipeline_check.py docs/w16/data.jsonl.gz docs/w16/paired.jsonl.gz --paired | diff - docs/w16/paired-matched.md
+          python3 -B lab/stability.py docs/w17/repeat --runs 52427878629 52427883029 52427886542 \
+            --commit 91f55b78c4077c2fc0dff822d1e48cdef8765954 --report-only | diff - docs/w17/stability.md
+          python3 -B lab/stability_test.py
       - name: Check isolated lab features
         run: |
           cargo clippy --locked --offline --all-targets --all-features -- -D warnings

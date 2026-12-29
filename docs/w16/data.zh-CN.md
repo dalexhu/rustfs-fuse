@@ -1,6 +1,6 @@
 # W16 · 草稿数据同步
 
-[English](data.en.md) · [上轮实验](retire.zh-CN.md) · [逐组对照](data-matched.md) · [完整阶段](data.md) · [样本](data.jsonl.gz) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52426384279)
+[English](data.en.md) · [上轮实验](retire.zh-CN.md) · [逐组对照](data-matched.md) · [完整阶段](data.md) · [样本](data.jsonl.gz) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52426384279) · [并行同步](paired.zh-CN.md)
 
 **47/48 组达标，门禁未通过。** D1 直连 A 上轮两组均回到预算内。以各次实验的 alpha.2 为基准，1 MiB 文件第 2 轮单字节修改从 +83.24% 降至 −8.71%，第 1 轮短写从 +32.48% 降至 −33.20%。N1 和代理全部达标。含预热的 4,752 次保存均通过内容及流量检查，六轮安全验证通过，30 个环境完成清理。表格和解压后样本与原生结果逐字节一致。
 

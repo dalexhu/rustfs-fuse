@@ -1,6 +1,6 @@
 # W17 · First-write journal durability
 
-[中文](dsync.zh-CN.md) · [Prior run](wave.en.md) · [Paired cells and journal stages](dsync-matched.md) · [All measurements](dsync.md) · [Samples](dsync.jsonl) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52426388367)
+[中文](dsync.zh-CN.md) · [Prior run](wave.en.md) · [Paired cells and journal stages](dsync-matched.md) · [All measurements](dsync.md) · [Samples](dsync.jsonl) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52426388367) · [Repeated trials](stability.en.md)
 
 **6/6 passed on 2026-12-29 UTC.** Proxy round 1 moved from +10.564% to +8.889% against each run's PUT control. Its 512.305 ms p95 was 5.227 ms inside the limit. Proxy round 2 reached +2.282%. Direct A reached −3.914% and −9.077%. N1 passed both rounds. All 648 saves including warmups passed content and pending-upload checks. The six environments cleaned up. Local replay matched both the native table and sample file byte for byte.
 

@@ -1,6 +1,6 @@
 # W16 · Data-only draft synchronization
 
-[中文](data.zh-CN.md) · [Prior run](retire.en.md) · [Paired cells](data-matched.md) · [All stages](data.md) · [Samples](data.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52426384279)
+[中文](data.zh-CN.md) · [Prior run](retire.en.md) · [Paired cells](data-matched.md) · [All stages](data.md) · [Samples](data.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52426384279) · [Parallel sync](paired.en.md)
 
 **47/48 within budget. The gate failed.** Both previous misses cleared on direct D1 node A. The 1 MiB byte edit in round 2 went from +83.24% to −8.71% relative to each run's alpha.2. The round 1 short write went from +32.48% to −33.20%. N1 and proxy passed all cells. Content and traffic checks passed on 4,752 saves including warmups and six safety cycles passed. All 30 environments cleaned up. The generated table and uncompressed samples matched native replay.
 

@@ -147,7 +147,7 @@ fn eager(size: u64) -> bool {
         && size <= MAX_READ
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("eager" | "retire" | "data")
+            Ok("eager" | "retire" | "data" | "paired")
         )
 }
 
@@ -155,8 +155,48 @@ fn pipeline() -> bool {
     cfg!(feature = "lab-timing")
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("pipeline" | "eager" | "retire" | "data")
+            Ok("pipeline" | "eager" | "retire" | "data" | "paired")
         )
+}
+
+// FUSE serializes mutations. Read and hash the staged file before flushing
+// the draft and private intent together. The caller still waits for both
+// barriers and the remote guards before installing Sending.
+#[cfg(feature = "lab-timing")]
+fn paired_snapshot(
+    file: &File,
+    size: usize,
+    dir: &std::path::Path,
+    id: u64,
+    staged: &mut Intent,
+    flush: impl FnOnce(&File) -> io::Result<()> + Send,
+) -> Result<(Snapshot, journal::Prepared)> {
+    let start = Timer::start();
+    let mut bytes = vec![0; size];
+    file.read_exact_at(&mut bytes, 0).map_err(local)?;
+    let read = Timer::start();
+    let hash = journal::digest(&bytes);
+    let hashed = Timer::start();
+    let (sync, temp) = std::thread::scope(|scope| -> Result<_> {
+        let worker = std::thread::Builder::new()
+            .spawn_scoped(scope, || {
+                let started = Timer::start();
+                flush(file).map_err(local)?;
+                Ok::<_, i32>(started.ns())
+            })
+            .map_err(local)?;
+        let pending = journal::Prepared::sync(dir, id, staged, hash);
+        let elapsed = worker.join().map_err(|_| EIO)??;
+        Ok((elapsed, pending?))
+    })?;
+    Ok((
+        Snapshot {
+            bytes,
+            digest: None,
+            times: [sync, read.since(&start), hashed.since(&read)],
+        },
+        temp,
+    ))
 }
 
 fn snapshot(file: &File, size: usize) -> Result<Snapshot> {
@@ -682,9 +722,28 @@ impl Workspace {
             let file = f.try_clone().map_err(local)?;
             let dir = self.root.clone();
             let mut staged = intent.clone();
+            #[cfg(feature = "lab-timing")]
+            let small_base = n.base_size <= MAX_READ;
             let (result, remote_result) = self.rt.block_on(async {
                 tokio::join!(
                     tokio::task::spawn_blocking(move || -> Result<_> {
+                        #[cfg(feature = "lab-timing")]
+                        if window.is_none()
+                            && size <= MAX_READ as usize
+                            && staged.base.is_some()
+                            && small_base
+                            && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("paired")
+                        {
+                            let (draft, temp) = paired_snapshot(
+                                &file,
+                                size,
+                                &dir,
+                                id,
+                                &mut staged,
+                                File::sync_data,
+                            )?;
+                            return Ok((draft, staged, temp));
+                        }
                         #[cfg(feature = "lab-multipart")]
                         let mut draft = match window {
                             Some((lo, hi)) => window_snapshot(&file, size, lo, hi)?,
@@ -796,7 +855,7 @@ impl Workspace {
             && size <= MAX_READ as usize
             && matches!(
                 std::env::var("RFF_SYNC_TRACE").as_deref(),
-                Ok("retire" | "data")
+                Ok("retire" | "data" | "paired")
             )
         {
             self.unlink_confirmed(id, intent, tag.clone())?;
@@ -840,7 +899,14 @@ impl Workspace {
                 && let Ok(mode) = std::env::var("RFF_SYNC_TRACE")
                 && matches!(
                     mode.as_str(),
-                    "serial" | "overlap" | "journal" | "pipeline" | "eager" | "retire" | "data"
+                    "serial"
+                        | "overlap"
+                        | "journal"
+                        | "pipeline"
+                        | "eager"
+                        | "retire"
+                        | "data"
+                        | "paired"
                 )
             {
                 let finish = started.ns();
@@ -1112,6 +1178,34 @@ mod tests {
         ws.insert(Node::new(String::new(), true)).unwrap();
         ws
     }
+    #[cfg(feature = "lab-timing")]
+    #[tokio::test]
+    async fn paired_draft_failure_never_installs_sending() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = workspace(&dir).await;
+        let file = tempfile::tempfile().unwrap();
+        file.write_all_at(b"abc", 0).unwrap();
+        let mut intent = ws.intent(1, None).unwrap();
+        let active = dir.path().join("1.json");
+        fs::write(&active, b"prior").unwrap();
+        let failed = paired_snapshot(&file, 3, dir.path(), 1, &mut intent, |_| {
+            Err(io::Error::from_raw_os_error(ENOSPC))
+        });
+        assert!(matches!(failed, Err(ENOSPC)));
+        assert_eq!(fs::read(&active).unwrap(), b"prior");
+        assert!(!dir.path().join("1.next").exists());
+        let (snapshot, temp) =
+            paired_snapshot(&file, 3, dir.path(), 1, &mut intent, File::sync_data).unwrap();
+        assert_eq!(snapshot.bytes, b"abc");
+        assert_eq!(
+            serde_json::to_value(&intent).unwrap()["sha256"],
+            journal::digest(b"abc")
+        );
+        assert_eq!(fs::read(&active).unwrap(), b"prior");
+        drop(temp);
+        assert!(!dir.path().join("1.next").exists());
+    }
+
     #[tokio::test]
     async fn retire_only_after_verified_success() {
         let dir = tempfile::tempdir().unwrap();

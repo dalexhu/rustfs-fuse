@@ -1,0 +1,23 @@
+# v0.2.0-alpha.3 readiness · 2026-12-29 UTC
+
+[中文](alpha.3-readiness.zh-CN.md) · [Approved scope](v0.2.0-alpha.3.en.md) · [main CI](https://github.com/dalexhu/rustfs-fuse/actions/runs/52427733672)
+
+**Hold the release.** The current plan requires physical multi-host validation. No dedicated D2 hosts have been assigned. Independent hosted runners each running their own four-node cluster provide repeated single-host observations. They do not form a D2 cluster.
+
+| Gate | Evidence | Decision |
+|---|---|---|
+| W12 | [Preflight and two local rehearsals](w12/README.md) | Await four distinct physical servers, a separate Linux x86_64 client, dedicated volumes and approved operations |
+| W13–14 | No D2 run | Blocked on W12. Verify cross-endpoint conditions and visibility before editing, quorum loss, rejoin and reconciliation |
+| W15 | [Published alpha.2 controls](w15/README.md) | Available for comparison |
+| W16 | [Parallel draft and intent barriers](w16/paired.en.md) | 46/48 passed. The 10% gate failed. Keep paired sync out of release builds |
+| W17 | [Three double rounds](w17/stability.en.md) | 18/18 persistent edit cells passed. Retain lab-only status pending full-path and recovery evidence |
+| Review fixes | [ARM64 regression tests](write-regression.en.md) · [Native coverage](w16/paired.en.md) | N1 x86_64 regression passed on a timing build. Recheck on the candidate |
+| W18 | No single release archive passed complete acceptance | Blocked |
+
+## Conditions for reconsideration
+
+1. Record D2 placement, trusted TLS, backends and quorum. Repeat setup and cleanup twice. Complete W13's 360 races per round and W14's editor, failure and recovery matrix. Any lost confirmed write, overwritten conflict, partial object, unrecoverable draft, automatic replay or failure to converge within 300 seconds blocks release.
+2. Decide which paths to ship. The truncation path already runs in experimental write mode. The new barrier scheduling requires lab-timing. Multipart requires lab-multipart and an isolated lab endpoint. Keep both experiments out of regular builds pending qualification. Verify the selected implementation across all sizes including 64 MiB, permissions, power interruption, conflict, offline export and traffic. Recheck server costs on the final strategy. [Earlier server profiling](server/sweep.en.md) measured a different range layout.
+3. Build once from a clean candidate commit. Record BUILDINFO, archive and binary hashes. Reuse those exact bytes for two complete consecutive N1, D1 and D2 acceptance rounds after the review fixes. Include ordinary CI, native checks, fault injection, cleanup, [stable read-only rollback](https://github.com/dalexhu/rustfs-fuse/releases/tag/v0.1.0) and [alpha.2 controls](v0.2.0-alpha.2-release.en.md). Repeat affected tests and acceptance after any correctness change.
+
+This assessment authorizes no publication. A narrower single-host release would require a separate scope decision. Post-publication download checks remain a separate report.

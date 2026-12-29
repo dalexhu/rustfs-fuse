@@ -1,6 +1,6 @@
 # W17 · 首次写入日志持久化
 
-[English](dsync.en.md) · [上轮实验](wave.zh-CN.md) · [逐组与日志阶段对照](dsync-matched.md) · [完整测量](dsync.md) · [样本](dsync.jsonl) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52426388367)
+[English](dsync.en.md) · [上轮实验](wave.zh-CN.md) · [逐组与日志阶段对照](dsync-matched.md) · [完整测量](dsync.md) · [样本](dsync.jsonl) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52426388367) · [多轮稳定性](stability.zh-CN.md)
 
 **2026-12-29 UTC 六组全部达标。** 相对各轮 PUT 对照，代理第 1 轮从 +10.564% 下降到 +8.889%，p95 为 512.305 ms，距上限还有 5.227 ms。代理第 2 轮为 +2.282%，直连 A 两轮分别为 −3.914% 和 −9.077%。N1 两轮均达标。含预热的 648 次保存均通过内容和未完成上传检查，六个环境已清理。本地回放与原生表格及样本文件逐字节一致。
 
