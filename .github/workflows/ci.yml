@@ -23,6 +23,7 @@ jobs:
           done
           python3 lab/summarize_p05.py docs/p05/raw.jsonl | diff - docs/p05/summary.md
           python3 lab/summarize_w05.py docs/w05/raw.jsonl | diff - docs/w05/summary.md
+          python3 -B lab/w11_test.py
           python3 -B lab/w12_test.py
           python3 -B lab/w15_test.py
           python3 -B lab/summarize_w15.py docs/w15/raw.jsonl.gz | diff - docs/w15/summary.md

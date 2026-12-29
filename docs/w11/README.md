@@ -8,7 +8,9 @@ Stop writers and preserve private staging before upgrading. Follow the [mount ex
 
 ## Acceptance
 
-Run Native validation with suite `candidate` on the clean review commit. A single package feeds three parallel jobs. Each repeats its entire lane twice on fresh resources. Compare timings only within a job. Require green Linux CI and all jobs including review. Preserve the exact archive, SHA256SUMS and source commit. Never rebuild for publication.
+Run Native validation with suite `candidate` on the clean review commit. A single package feeds four parallel jobs: writes, faults, bench and regression. Each repeats its entire lane twice on fresh resources. Compare timings only within a job. Require green Linux CI and all jobs including review. Preserve the exact archive, SHA256SUMS and source commit. Never rebuild for publication.
+
+The version comes from `Cargo.toml`. Raise it there and in `Cargo.lock` before a new candidate. The workflow refuses a version that is already tagged. The regression job runs the [directory scan and slow upload checks](../write-regression.en.md) against the packaged binary on N1. Published alpha.2 predates it and fails it, so review alpha.2 with the scripts at its own tag.
 
 Download all artifacts from a single attempt and run from that checkout using the independently recorded digest.
 
@@ -17,4 +19,4 @@ gh run download "$RUN_ID" -D dist/review
 python3 lab/check_w11.py dist/review "$(git rev-parse HEAD)" "$DIGEST"
 ```
 
-After publication verify the tag points to that commit, dispatch `native.yml` on tag `v0.2.0-alpha.2` with suite `published` and digest set to the reviewed SHA256. Download to a fresh directory and repeat the check. Record a separate report. Keep v0.1.0 as the stable release.
+After publication verify the tag points to that commit, dispatch `native.yml` on that version tag with suite `published` and digest set to the reviewed SHA256. Download to a fresh directory and repeat the check. Record a separate report. Keep v0.1.0 as the stable release.

@@ -16,6 +16,8 @@ Only the conditional whole-object PUT deadline changes. Allow 10 seconds plus on
 
 Deletion stages the original object before the conditional delete. Files above 64 MiB can fail with EFBIG and insufficient staging space can cause ENOSPC. Write-mode mount diagnostics now quote invalid or conflicting keys. Redact them before sharing logs.
 
+Candidate acceptance now runs these checks twice on the packaged binary. See [candidate steps](w11/README.md).
+
 ## Repeat on a disposable Linux x86_64 host
 
 Use Docker with /dev/fuse, Rust, mc, gh and a clean dist/w16/N1-regression output path. The script uses the W16 package layout. The ARM64 run substituted a local ARM64 test image and skipped executing the x86_64 reference binary.

@@ -11,7 +11,7 @@ case $route in
   *) exit 2 ;;
 esac
 suite=${3:-W09}
-case $suite in W09|bench|faults|w15|w16|w17client) ;; *) exit 2 ;; esac
+case $suite in W09|bench|faults|regression|w15|w16|w17client) ;; *) exit 2 ;; esac
 echo "$suite $route $run"
 counts=$(docker volume create --label "$label")
 config=w05.conf
@@ -38,7 +38,8 @@ version=0.2.0-alpha.1
 digest=755fbe1d3a20b6d642b8e5cf430746cdfd8f21b16973ff51e62bba3dfab7b666
 if [[ -n ${W11_SHA256:-} ]]; then
   [[ $W11_SHA256 =~ ^[0-9a-f]{64}$ ]]
-  version=0.2.0-alpha.2
+  # Without a candidate version this is the pinned alpha.2 control.
+  version=${W11_VERSION:-0.2.0-alpha.2}
   digest=$W11_SHA256
 fi
 docker exec -u 0 -e version="$version" -e digest="$digest" "$worker" sh -ec '
@@ -127,6 +128,9 @@ elif [[ $suite == w15 ]]; then
   docker exec -u tester -e RFF_VERIFY_ALL=0 -e BENCH_ROUTE="$route" -e W15_GROUP -e W15_ROUND -e W15_MODE \
     "$worker" timeout 2100 python3 -Bu /lab/w15.py
   counters after
+elif [[ $suite == regression ]]; then
+  [[ $route == N1 ]]
+  docker exec -u tester -e RFF_VERIFY_ALL=0 "$worker" timeout 600 python3 -Bu /lab/write_regression.py
 elif [[ $suite == bench ]]; then
   docker exec -u tester -e RFF_VERIFY_ALL=0 -e BENCH_ROUTE="$route" "$worker" \
     timeout 900 python3 -Bu /lab/w05.py w10

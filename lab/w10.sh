@@ -24,5 +24,8 @@ case ${1:-} in
     bash lab/cluster.sh volumes A faults | tee "$out/faults.log"
     grep '^{"case":' "$out/faults.log" >"$out/faults.jsonl"
     python3 lab/check_w10_faults.py "$out/faults.jsonl" ;;
+  regression)
+    bash lab/cluster.sh single N1 regression | tee "$out/N1.log"
+    python3 lab/check_regression.py "$out/N1.log" ;;
   *) exit 2 ;;
 esac

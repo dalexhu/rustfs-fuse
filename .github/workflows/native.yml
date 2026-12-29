@@ -8,7 +8,7 @@ on:
         options: [baseline, bench, faults, candidate, published, w15, w16, w17, w17client, server, smart, sweep, compact, minimal, small, wave, retire, data, dsync, paired, direct, cycle, bulk, barrier, buffered, ordinary]
         default: baseline
       digest:
-        description: Reviewed alpha.2 SHA256 (published only)
+        description: Reviewed package SHA256 (published only)
         type: string
 permissions:
   contents: read
@@ -49,6 +49,19 @@ jobs:
           name: w16-binary
           path: w16
           if-no-files-found: error
+      - id: version
+        name: Read the version from Cargo.toml
+        if: inputs.suite == 'candidate' || inputs.suite == 'published'
+        run: |
+          version=$(python3 -B lab/version.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "${{ inputs.suite }}" == candidate ]]; then
+            released=$(git ls-remote --tags origin "refs/tags/v$version")
+            if [[ -n $released ]]; then
+              echo "v$version is already tagged. Raise the version in Cargo.toml and Cargo.lock first." >&2
+              exit 1
+            fi
+          fi
       - name: Build the candidate once
         if: inputs.suite == 'candidate'
         run: |
@@ -59,28 +72,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ inputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          [[ $GITHUB_REF == refs/tags/v0.2.0-alpha.2 && $EXPECTED =~ ^[0-9a-f]{64}$ ]]
-          gh release download v0.2.0-alpha.2 -p '*.tar.gz' -p SHA256SUMS -D dist/v0.2.0-alpha.2
-          cd dist/v0.2.0-alpha.2
-          echo "$EXPECTED  rustfs-fuse-v0.2.0-alpha.2-linux-x86_64.tar.gz" | sha256sum -c -
+          [[ $GITHUB_REF == "refs/tags/v$VERSION" && $EXPECTED =~ ^[0-9a-f]{64}$ ]]
+          gh release download "v$VERSION" -p '*.tar.gz' -p SHA256SUMS -D "dist/v$VERSION"
+          cd "dist/v$VERSION"
+          echo "$EXPECTED  rustfs-fuse-v$VERSION-linux-x86_64.tar.gz" | sha256sum -c -
       - id: pin
         if: inputs.suite == 'candidate' || inputs.suite == 'published'
         run: |
-          cd dist/v0.2.0-alpha.2
+          cd "dist/v${{ steps.version.outputs.version }}"
           echo "digest=$(sha256sum rustfs-fuse-*.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: inputs.suite == 'candidate' || inputs.suite == 'published'
         with:
           name: package
-          path: dist/v0.2.0-alpha.2/
+          path: dist/v${{ steps.version.outputs.version }}/
           if-no-files-found: error
   native:
     needs: package
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON((inputs.suite == 'server' || inputs.suite == 'sweep') && '["server"]' || inputs.suite == 'w17' && '["w17"]' || (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal' || inputs.suite == 'wave' || inputs.suite == 'dsync' || inputs.suite == 'cycle' || inputs.suite == 'bulk') && '["w17client"]' || (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired' || inputs.suite == 'direct' || inputs.suite == 'barrier' || inputs.suite == 'buffered' || inputs.suite == 'ordinary') && '["w16"]' || inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
+        lane: ${{ fromJSON((inputs.suite == 'server' || inputs.suite == 'sweep') && '["server"]' || inputs.suite == 'w17' && '["w17"]' || (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal' || inputs.suite == 'wave' || inputs.suite == 'dsync' || inputs.suite == 'cycle' || inputs.suite == 'bulk') && '["w17client"]' || (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired' || inputs.suite == 'direct' || inputs.suite == 'barrier' || inputs.suite == 'buffered' || inputs.suite == 'ordinary') && '["w16"]' || inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench","regression"]' || '["legacy"]') }}
         route: ${{ fromJSON(((inputs.suite == 'server' || inputs.suite == 'sweep') || (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal' || inputs.suite == 'wave' || inputs.suite == 'dsync' || inputs.suite == 'cycle' || inputs.suite == 'bulk') || inputs.suite == 'w15' || (inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired' || inputs.suite == 'direct' || inputs.suite == 'barrier' || inputs.suite == 'buffered' || inputs.suite == 'ordinary')) && '["N1","A","proxy"]' || '["default"]') }}
         group: ${{ fromJSON((inputs.suite == 'w16' || inputs.suite == 'small' || inputs.suite == 'retire' || inputs.suite == 'data' || inputs.suite == 'paired' || inputs.suite == 'direct' || inputs.suite == 'barrier' || inputs.suite == 'buffered' || inputs.suite == 'ordinary') && '["safety","empty","short","rewrite","byte"]' || inputs.suite == 'w15' && '["random","replace","spread","other"]' || '["default"]') }}
     runs-on: ubuntu-24.04
