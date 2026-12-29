@@ -28,6 +28,7 @@ jobs:
           python3 -B lab/summarize_w15.py docs/w15/raw.jsonl.gz | diff - docs/w15/summary.md
           python3 -B lab/w16_test.py
           python3 -B lab/w16_gate_test.py
+          python3 -B lab/w16_gate.py docs/w16/ordinary.jsonl.gz --run 52450008866 --commit a4126659aec4efd9cac9faea80d000c780dcc9d2 | diff - docs/w16/ordinary.md
           python3 -B lab/summarize_w16.py docs/w16/raw.jsonl.gz --report-only | diff - docs/w16/summary.md
           python3 -B lab/w17_test.py
           for stem in local native-1 native-2; do

@@ -2,7 +2,15 @@
 
 [简体中文](ordinary.zh-CN.md) · [W16](README.md) · [Alpha.3 plan](../v0.2.0-alpha.3.en.md) · [Checker](../../lab/w16_gate.py)
 
-**Status: rules fixed, no native x86_64 data yet.** This page was written before collecting any gate data. Earlier verdicts stand and are not re-decided under the new rules.
+**PASS on native x86_64, 2026-12-28.** [Run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52450008866) · [Table](ordinary.md) · [Data](ordinary.jsonl.gz). The rules below were committed before the run and not changed afterwards. Earlier verdicts stand and are not re-decided under them.
+
+- The twin passed, with a p95 bound of +3.4%. The p95 bound of the ordinary build is −42.8%, and its median bound is −48.1% or lower on every route.
+- Large truncating saves pull that average down. Among the 24 cells at 4 KiB and 1 MiB, the p95 estimate is lower than alpha.2 in 23.
+- The exception is N1 empty at 1 MiB, +52.8% with p = 0.13. Its median is 39.6% lower, and the twin also shows +41.7% in that cell. This is not evidence of a regression, nor proof that the tail is unchanged.
+- One-byte edits of 64 MiB show no meaningful change, as expected.
+- All six safety rounds and both N1 regressions passed. All 24 timed environments confirmed cleanup.
+
+The run used commit `a4126659aec4efd9cac9faea80d000c780dcc9d2` and executable SHA-256 `a13c5593e6f63775bbaad0d9133e6fbb865b7b95043d83ecbc4f5aec915eb6ac`. It covers one VM per job. Physical multi-host D2 and the final candidate package remain untested.
 
 ## Why it changed
 

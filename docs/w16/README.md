@@ -4,7 +4,7 @@
 
 **The performance gate failed on 2026-12-28 UTC.** All 15 native jobs completed and all 30 environments confirmed cleanup. Correctness and traffic checks passed. The independent post-run check found **7 of 72** route, operation, size and round combinations above the 10% latency budget. The workflow tested the workload only. Its green status alone does not qualify this change for release.
 
-This page records the first attempt. Release decisions now use the [ordinary-build gate](ordinary.en.md), which has no native data yet.
+This page records the first attempt. Release decisions now use the [ordinary-build gate](ordinary.en.md), which passed on native x86_64.
 
 The first attempt used test commit `f59c331fabfd5e47f5dfe05db8e4aa90627b1e2f` and x86_64 executable SHA-256 `bad09c512aee67bff868b0159b4fb7578266890aff94ef6a446107282af7f443`. The comparison used the [published alpha.2 archive](../v0.2.0-alpha.2-release.en.md). Across 2,376 pairs the runner checked 4,752 complete objects, including 432 warmup samples and 4,320 measured samples. All six safety rounds passed. Proxy jobs observed two to four successful PUT backends.
 
