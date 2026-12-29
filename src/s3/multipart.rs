@@ -53,6 +53,113 @@ fn valid(value: Option<String>) -> Result<String> {
         .ok_or(StoreError::InvalidResponse)
 }
 
+#[derive(Default)]
+pub(crate) struct Policy(std::collections::BTreeMap<(usize, u32), History>);
+
+#[derive(Default)]
+struct History {
+    recent: [std::collections::VecDeque<u128>; 2],
+    saves: usize,
+}
+
+pub(crate) struct Decision {
+    class: (usize, u32),
+    pub(crate) copy: bool,
+    start: std::time::Instant,
+}
+
+impl Policy {
+    pub(crate) fn choose(&self, size: usize, changes: Changes) -> Option<Decision> {
+        if size < 4 * PART || !changes.eligible(size) {
+            return None;
+        }
+        let parts = size.div_ceil(PART);
+        let dirty: usize = (0..parts)
+            .filter(|i| changes.0 & (1 << i) != 0)
+            .map(|i| PART.min(size - i * PART))
+            .sum();
+        if dirty * 4 > size {
+            return None;
+        }
+        let class = (parts, changes.0.count_ones());
+        let copy = self.0.get(&class).is_some_and(History::prefer_copy);
+        Some(Decision {
+            class,
+            copy,
+            start: std::time::Instant::now(),
+        })
+    }
+
+    pub(crate) fn record(&mut self, decision: Decision) {
+        let ns = decision.start.elapsed().as_nanos();
+        self.0
+            .entry(decision.class)
+            .or_default()
+            .record(decision.copy, ns);
+        if std::env::var("RFF_SMART_TRACE").as_deref() == Ok("1") {
+            eprintln!("smart {} {}", decision.copy, ns);
+        }
+    }
+}
+
+impl History {
+    fn record(&mut self, copy: bool, ns: u128) {
+        let samples = &mut self.recent[usize::from(copy)];
+        if samples.len() == 5 {
+            samples.pop_front();
+        }
+        samples.push_back(ns);
+        self.saves += 1;
+    }
+    fn prefer_copy(&self) -> bool {
+        if self.saves < 6 {
+            return self.saves % 2 == 1;
+        }
+        fn median(samples: &std::collections::VecDeque<u128>) -> u128 {
+            let mut sorted: Vec<_> = samples.iter().copied().collect();
+            sorted.sort_unstable();
+            sorted[sorted.len() / 2]
+        }
+        // Re-evaluate on every save. Avoid periodic probes on the fsync path.
+        median(&self.recent[1]) * 100 < median(&self.recent[0]) * 95
+    }
+}
+
+#[test]
+fn policy_bounds_and_latency_shift() {
+    let mut policy = Policy::default();
+    assert!(policy.choose(3 * PART, Changes(1)).is_none());
+    assert!(policy.choose(4 * PART, Changes(3)).is_none());
+    assert!(policy.choose(4 * PART + 1, Changes(17)).is_none());
+    assert!(policy.choose(6 * PART + 1, Changes(65)).is_some());
+    for i in 0..6 {
+        let d = policy.choose(8 * PART, Changes(1)).unwrap();
+        assert_eq!(d.copy, i % 2 == 1);
+        policy
+            .0
+            .entry(d.class)
+            .or_default()
+            .record(d.copy, if d.copy { 95 } else { 100 });
+    }
+    assert!(!policy.choose(8 * PART, Changes(1)).unwrap().copy);
+    let h = policy.0.get_mut(&(8, 1)).unwrap();
+    for _ in 0..10 {
+        h.record(false, 100);
+        assert!(!h.prefer_copy());
+    }
+    h.record(false, 150);
+    assert!(!h.prefer_copy());
+    h.record(false, 150);
+    assert!(!h.prefer_copy());
+    h.record(false, 150);
+    assert!(h.prefer_copy());
+    for _ in 0..5 {
+        h.record(true, 200);
+    }
+    assert!(!h.prefer_copy());
+    assert_eq!(h.recent[0].len(), 5);
+}
+
 #[derive(Clone, Copy)]
 enum Schedule {
     Fixed(usize),
@@ -200,7 +307,7 @@ impl S3Store {
             && self.bucket.starts_with("rff-")
             && matches!(
                 std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref(),
-                Ok("w17" | "w17-parallel" | "w17-adaptive")
+                Ok("w17" | "w17-parallel" | "w17-adaptive" | "w17-smart")
             )
             && !key.is_empty()
             && key
@@ -246,7 +353,7 @@ impl S3Store {
             let mut completed = Vec::new();
             let schedule = match std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() {
                 Ok("w17-adaptive") => Schedule::Adaptive(changes.0),
-                Ok("w17-parallel") => Schedule::Fixed(4),
+                Ok("w17-parallel" | "w17-smart") => Schedule::Fixed(4),
                 _ => Schedule::Fixed(1),
             };
             let uid = &uid;

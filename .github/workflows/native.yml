@@ -5,7 +5,7 @@ on:
       suite:
         type: choice
         description: Validation suite
-        options: [baseline, bench, faults, candidate, published, w15, w16, w17, w17client]
+        options: [baseline, bench, faults, candidate, published, w15, w16, w17, w17client, server, smart]
         default: baseline
       digest:
         description: Reviewed alpha.2 SHA256 (published only)
@@ -24,13 +24,13 @@ jobs:
         with:
           persist-credentials: false
       - id: build17
-        if: inputs.suite == 'w17client'
+        if: (inputs.suite == 'w17client' || inputs.suite == 'smart')
         run: |
           cargo build --locked --release --features lab-multipart --bin rustfs-fuse
           cp target/release/rustfs-fuse w17
           echo "sha=$(sha256sum w17 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: inputs.suite == 'w17client'
+        if: (inputs.suite == 'w17client' || inputs.suite == 'smart')
         with:
           name: w17-binary
           path: w17
@@ -78,8 +78,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(inputs.suite == 'w17' && '["w17"]' || inputs.suite == 'w17client' && '["w17client"]' || inputs.suite == 'w16' && '["w16"]' || inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
-        route: ${{ fromJSON((inputs.suite == 'w17client' || inputs.suite == 'w15' || inputs.suite == 'w16') && '["N1","A","proxy"]' || '["default"]') }}
+        lane: ${{ fromJSON(inputs.suite == 'server' && '["server"]' || inputs.suite == 'w17' && '["w17"]' || (inputs.suite == 'w17client' || inputs.suite == 'smart') && '["w17client"]' || inputs.suite == 'w16' && '["w16"]' || inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
+        route: ${{ fromJSON((inputs.suite == 'server' || (inputs.suite == 'w17client' || inputs.suite == 'smart') || inputs.suite == 'w15' || inputs.suite == 'w16') && '["N1","A","proxy"]' || '["default"]') }}
         group: ${{ fromJSON(inputs.suite == 'w16' && '["safety","empty","short","rewrite","byte"]' || inputs.suite == 'w15' && '["random","replace","spread","other"]' || '["default"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -114,6 +114,24 @@ jobs:
           bash lab/cluster.sh volumes
       - name: Prepare the W08 and W09 test image
         run: docker build --platform linux/amd64 -t local/rff-w89:dev - <lab/Dockerfile.validation
+      - name: Measure RustFS containers
+        if: inputs.suite == 'server'
+        run: |
+          mkdir -p dist/counters
+          bash lab/native.sh --host-only >dist/counters/host.txt
+          echo "$GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $GITHUB_SHA" >>dist/counters/host.txt
+          route=${{ matrix.route }}
+          layout=D1
+          if [[ $route == N1 ]]; then layout=N1; fi
+          for n in 1 2; do
+            SERVER_MODE=full SERVER_ROUND=$n bash lab/w17.sh "$layout" bench "$route" >dist/counters/$n.log
+          done
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.suite == 'server'
+        with:
+          name: ${{ matrix.route }}
+          path: dist/counters/
+          if-no-files-found: error
       - uses: actions/download-artifact@v4
         if: inputs.suite == 'candidate' || inputs.suite == 'published'
         with:
@@ -125,7 +143,7 @@ jobs:
           name: w16-binary
           path: dist/packages
       - uses: actions/download-artifact@v4
-        if: inputs.suite == 'w17client'
+        if: (inputs.suite == 'w17client' || inputs.suite == 'smart')
         with:
           name: w17-binary
           path: dist/packages
@@ -159,7 +177,7 @@ jobs:
           done
           exit "$result"
       - name: Download reference archives
-        if: inputs.suite != 'w17'
+        if: inputs.suite != 'w17' && inputs.suite != 'server'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -170,12 +188,13 @@ jobs:
             gh release download "$tag" -R dalexhu/rustfs-fuse -p '*.tar.gz' -D dist/packages
           done
       - name: Exercise opt-in multipart copy
-        if: inputs.suite == 'w17client'
+        if: (inputs.suite == 'w17client' || inputs.suite == 'smart')
         env:
+          W17_SMART: ${{ inputs.suite == 'smart' && '1' || '0' }}
           W17_DIGEST: ${{ needs.package.outputs.w17 }}
         run: bash lab/w17_client.sh "${{ matrix.route }}"
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.suite == 'w17client'
+        if: always() && (inputs.suite == 'w17client' || inputs.suite == 'smart')
         with:
           name: ${{ matrix.route }}
           path: dist/w17client/${{ matrix.route }}/
@@ -255,7 +274,7 @@ jobs:
           if-no-files-found: error
   compare-writes:
     needs: native
-    if: inputs.suite == 'w16' || inputs.suite == 'w17client'
+    if: contains(fromJSON('["w16","w17client","server","smart"]'), inputs.suite)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -264,13 +283,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist/raw
-      - name: Check both rounds and enforce the p95 limit
+      - name: Validate both rounds and enforce client p95 limits
         run: |
           args=()
           if [[ "${{ inputs.suite }}" == w16 ]]; then
-            args=(--phases)
+            args=(--journal)
             check=lab/summarize_w16.py
             pack=dist/checked.jsonl.gz
+          elif [[ "${{ inputs.suite }}" == smart || "${{ inputs.suite }}" == server ]]; then
+            args=("${{ inputs.suite }}" --require-budget)
+            check=lab/commit_cost.py
+            pack=dist/checked.jsonl
           else
             args=(--adaptive --feedback 2)
             check=lab/w17_client_check.py

@@ -112,15 +112,19 @@ def extract(root):
 TRACE = "sync read hash guards prepare intent put ack finish".split()
 
 
-def sample(row, meta, size, rep, variant, phases=False):
+def sample(row, meta, size, rep, variant, phases=False, journal=False):
     fields = "run route round variant digest op size rep roles ns rss_kib stage_bytes verified logical"
     if phases and variant != "base":
         fields += " trace"
+        if journal:
+            fields += " policy"
+            require(row.get("policy") == ("serial" if variant == "serial" else "journal"),
+                    "unexpected journal mode")
         t = row["trace"]
         require(set(t) == set(TRACE) and all(type(x) is int and x >= 0 for x in t.values()),
                 "invalid sync trace")
         local = t["sync"] + t["read"] + t["hash"]
-        lower = (local + t["guards"] if variant == "serial" or row["verified"] > MIB
+        lower = (local + t["guards"] if journal or variant == "serial" or row["verified"] > MIB
                  else max(local, t["guards"]))
         require(t["prepare"] >= lower and min(t["put"], t["guards"], t["intent"], t["ack"], t["finish"]) > 0
                 and sum(t[k] for k in TRACE[4:]) <= row["ns"]["sync"], "inconsistent phase timings")
@@ -154,7 +158,8 @@ def sample(row, meta, size, rep, variant, phases=False):
                 counts["http"] > counts["download"] + counts["upload"], "unexpected bytes")
 
 
-def matrix(records, phases=False):
+def matrix(records, phases=False, journal=False):
+    phases = phases or journal
     variants = ("base", "serial", "w16") if phases else VARIANTS
     pending = {(r, op, n) for r in ROUTES for op in (*OPS, "safety") for n in (1, 2)}
     runs, identities, kernels = set(), set(), {}
@@ -187,7 +192,7 @@ def matrix(records, phases=False):
                          VARIANTS if (rep + number) % 2 else reversed(VARIANTS))
                 for variant in order:
                     row = next(rows)
-                    sample(row, m, size, rep, variant, phases)
+                    sample(row, m, size, rep, variant, phases, journal)
                     if rep >= 3:
                         measured[variant].append(row)
             cells.append((route, op, number, size, measured))
@@ -258,13 +263,14 @@ def main():
     cli.add_argument("--pack", type=Path, help="write validated, sanitized trial data to a new file")
     cli.add_argument("--report-only", action="store_true", help="report p95 violations without exit 2")
     cli.add_argument("--phases", action="store_true")
+    cli.add_argument("--journal", action="store_true")
     args = cli.parse_args()
     if args.source.is_dir():
         records = list(extract(args.source))
     else:
         with gzip.open(args.source, "rt") as f:
             records = [parse(line) for line in f]
-    cells = matrix(records, args.phases)
+    cells = matrix(records, args.phases, args.journal)
     require(not args.run or records[0]["workflow"] == args.run, "unexpected run")
     require(not args.commit or records[0]["commit"] == args.commit, "unexpected commit")
     if args.pack:

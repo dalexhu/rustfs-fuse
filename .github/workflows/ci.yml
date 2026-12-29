@@ -47,6 +47,16 @@ jobs:
           python3 -B lab/w17_client_check.py docs/w17/fresh.jsonl --adaptive --feedback 2 --report-only \
             --run 52409456529 --commit a57202610bc36cc5e7a44f5d312b196f107479e0 | diff - docs/w17/fresh.md
           python3 -B lab/write_diagnostics.py windows docs/w17/fresh.jsonl --feedback 2 | diff - docs/w17/fresh-windows.md
+          python3 -B lab/commit_cost_test.py
+          python3 -B lab/summarize_w16.py docs/w16/journal.jsonl.gz --journal --report-only \
+            --run 52411665907 --commit 5a4fc89817cd1a570ed5c2a88dfa94f0c83c6114 | diff - docs/w16/journal.md
+          python3 -B lab/write_diagnostics.py journal docs/w16/journal.jsonl.gz | diff - docs/w16/journal-stages.md
+          python3 -B lab/commit_cost.py smart docs/w17/smart.jsonl --periodic --run 52412177954 \
+            --commit af7dc64a2f796057af8e3a979a89be2278008d9d | diff - docs/w17/smart.md
+          python3 -B lab/commit_cost.py smart docs/w17/rolling.jsonl --run 52413355103 \
+            --commit 578eed598105c01492d958cfe82ae504946debf2 | diff - docs/w17/rolling.md
+          python3 -B lab/commit_cost.py server docs/server/raw.jsonl --run 52412012611 \
+            --commit 027d20343e045bd34c4c4c156a106a2a323be530 | diff - docs/server/summary.md
       - name: Check isolated lab features
         run: |
           cargo clippy --locked --offline --all-targets --all-features -- -D warnings

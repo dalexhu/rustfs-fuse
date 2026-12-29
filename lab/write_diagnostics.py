@@ -10,6 +10,49 @@ from contextlib import redirect_stdout
 from io import StringIO
 
 
+def journal(path):
+    def subtotal(row):
+        return sum(row["trace"][name] for name in ("intent", "ack", "finish"))
+
+    with gzip.open(path, "rt") as f:
+        cells = matrix([parse(line) for line in f], journal=True)
+    print("| Route | Op | Round | B | Control log p95 ms | O_SYNC log p95 ms | Log p50 Δ | Log p95 Δ | fsync p95 Δ | Total p95 Δ |")
+    print("|---"*10+"|")
+    results = []
+    for route, op, rnd, size, pair in cells:
+        def compare(field, stat):
+            a, b = (stat([field(row) for row in pair[k]]) for k in ("serial", "w16"))
+            return 100*(b/a-1)
+
+        log = [p95([subtotal(r) for r in pair[k]])/1e6 for k in ("serial", "w16")]
+        deltas = [compare(subtotal, median), compare(subtotal, p95),
+                  compare(lambda r: r["ns"]["sync"], p95),
+                  compare(lambda r: r["ns"]["total"], p95)]
+        results.append((route, log, deltas, evaluate(pair)[2]))
+        line = " | ".join(f"{x:+.2f}%" for x in deltas)
+        print(f"| {route} | {op} | {rnd} | {size} | {log[0]:.3f} | {log[1]:.3f} | {line} |")
+    print("\n| Route | Cells | Control log p95 ms | O_SYNC log p95 ms | Log p50 Δ | Log p95 Δ | fsync p95 Δ | Total p95 Δ | Lower log p95 | Over 10% vs α2 |")
+    print("|---"*10+"|")
+    for label in ("N1", "A", "proxy", "All"):
+        rows = [r for r in results if r[0] == label or label == "All"]
+        times = " | ".join(f"{median(c):.3f}" for c in zip(*(r[1] for r in rows)))
+        line = " | ".join(f"{median(c):+.2f}%" for c in zip(*(r[2] for r in rows)))
+        print(f"| {label} | {len(rows)} | {times} | {line} | "
+              f"{sum(r[2][1]<0 for r in rows)} | {sum(not r[3] for r in rows)} |")
+
+    print("\n| Route | Op | Round | B | Serial vs α2 | O_SYNC vs α2 | Open ms | Write ms | Sync ms | Close ms | Log within sync ms |")
+    print("|---"*11+"|")
+    for route, op, rnd, size, pair in cells:
+        base, new, passed = evaluate(pair)
+        control = p95([r["ns"]["total"] for r in pair["serial"]])
+        if passed and control*10 <= base*11:
+            continue
+        row = sorted(pair["w16"], key=lambda r: r["ns"]["total"])[28]
+        line = " | ".join(f"{row['ns'][k]/1e6:.3f}" for k in ("open", "write", "sync", "close"))
+        print(f"| {route} | {op} | {rnd} | {size} | {100*(control/base-1):+.2f}% | "
+              f"{100*(new/base-1):+.2f}% | {line} | {subtotal(row)/1e6:.3f} |")
+
+
 def phases(path):
     with gzip.open(path, "rt") as f:
         cells = matrix([parse(line) for line in f], phases=True)
@@ -88,11 +131,13 @@ def windows(path, feedback):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("kind", choices=("phases", "windows"))
+    cli.add_argument("kind", choices=("phases", "windows", "journal"))
     cli.add_argument("path")
     cli.add_argument("--feedback", type=int, choices=(1,2), default=1)
     args = cli.parse_args()
-    if args.kind == "phases":
+    if args.kind == "journal":
+        journal(args.path)
+    elif args.kind == "phases":
         phases(args.path)
     else:
         windows(args.path, args.feedback)

@@ -1,6 +1,6 @@
 # W17 · Adaptive multipart concurrency
 
-[中文](adaptive.zh-CN.md) · [Fixed batches](parallel.en.md) · [Total and fsync times](adaptive.md) · [Window changes](windows.md) · [Samples](adaptive.jsonl) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52407923019)
+[中文](adaptive.zh-CN.md) · [Fixed batches](parallel.en.md) · [Total and fsync times](adaptive.md) · [Window changes](windows.md) · [Samples](adaptive.jsonl) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52407923019) · [Commit selection](smart.en.md)
 
 **First attempt.** Both proxy rounds exceeded the 10% limit versus PUT (+21.94%, +15.57%). They also trailed fixed batches by 4.98% and 7.97%. N1 (−0.90%, −11.36%) and A (+4.22%, +7.66%) met the PUT limit. The proxy's first four completions lowered the window to one during 57 of 60 measured adaptive saves. Multiple responses from the original burst could halve the limit before the smaller window could take effect.
 

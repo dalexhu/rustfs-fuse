@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 export W17_MODE=${2:-all}
+server=${3:-}
 case "$W17_MODE" in all|probe|bench) ;; *) exit 2 ;; esac
 case ${1:-} in N1) layout=single ;; D1) layout=memory ;; *) echo "usage: bash lab/w17.sh N1|D1" >&2; exit 2 ;; esac
 test -z "${DOCKER_HOST:-}"
@@ -13,7 +14,7 @@ work=$(mktemp -d "$PWD/dist/w17.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 # Only public helper source is mounted. The host and container UIDs can differ.
 mkdir "$work/worker"
-cp lab/{write_contract.py,lab_routes.py,w17.py,w17_faults.py} "$work/worker/"
+cp lab/{write_contract.py,lab_routes.py,w17.py,w17_faults.py,server_load.py} "$work/worker/"
 chmod 755 "$work/worker"
 chmod 644 "$work/worker/"*.py
 sed -n '/^image=/p' lab/s3.sh >"$work/s3.sh"
@@ -36,8 +37,20 @@ PY
 cat >>"$work/cluster.sh" <<'SH'
 layout=single
 if [[ $1 == memory ]]; then layout=D1; fi
-docker run --rm --platform linux/amd64 --label "$label" --network "container:$gateway" \
-  -v "$PWD/worker:/lab:ro" -e W17_MODE -e RFF_LAYOUT="$layout" -e BUCKET -e READER -e READER_SECRET \
-  -u tester local/rff-w89:dev timeout 1500 python3 -Bu /lab/w17.py
+worker=w17.py
+prefix=()
+if [[ -n ${SERVER_ROUTE:-} ]]; then
+  worker=server_load.py
+  prefix=(python3 -Bu "$SERVER_HOST" "$run" "$SERVER_ROUTE" "$gateway" "$SERVER_MODE" "$SERVER_ROUND")
+fi
+"${prefix[@]}" docker run --rm -i --platform linux/amd64 --label "$label" --network "container:$gateway" \
+  -v "$PWD/worker:/lab:ro" -e W17_MODE -e SERVER_MODE -e SERVER_ROUND -e SERVER_ROUTE -e RFF_LAYOUT="$layout" -e BUCKET -e READER -e READER_SECRET \
+  -u tester local/rff-w89:dev timeout 1500 python3 -Bu /lab/"$worker"
 SH
+unset SERVER_ROUTE SERVER_HOST
+if [[ -n $server ]]; then
+  case "$1:$server" in N1:N1|D1:A|D1:proxy) ;; *) exit 2;; esac
+  export SERVER_ROUTE="$server" SERVER_MODE=${SERVER_MODE:-smoke} SERVER_ROUND=${SERVER_ROUND:-1}
+  export SERVER_HOST="$PWD/lab/server_host.py"
+fi
 bash "$work/cluster.sh" "$layout" w08

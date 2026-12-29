@@ -1,0 +1,141 @@
+"""Interleave three persistent mounts, one writer per key, in the W09 lab."""
+from contextlib import ExitStack
+from itertools import permutations
+import json
+import os
+from tempfile import TemporaryFile
+from time import monotonic_ns, sleep
+from w17_client import (PART, bucket, check_pending, collect, env, events, put,
+                        read, session, status, client)
+
+
+def safety():
+    """Exercise the second (copy) decision after one successful whole PUT."""
+    import errno
+    from http.server import HTTPServer
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from threading import Thread
+    import rust_editor
+    from w16 import export
+    from w17_client import Lost
+
+    rust_editor.env["RUSTFS_FUSE_LAB_COPY"] = "w17-smart"
+    with HTTPServer(("127.0.0.1", 9091), Lost) as server:
+        server.calls = 0
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for key, code in (("conflict", errno.ESTALE), ("lost", errno.EIO)):
+                original = bytes(4*PART)
+                assert put(key, original) == 200
+                with TemporaryDirectory() as tmp:
+                    mount, stage = Path(tmp)/"mnt", Path(tmp)/"stage"
+                    mount.mkdir()
+                    with rust_editor.session(mount, stage, dirty=True, observer=9080, quota=64):
+                        fd = os.open(mount/key, os.O_RDWR)
+                        assert os.write(fd, b"A") == 1
+                        os.fsync(fd)
+                        assert os.write(fd, b"B") == 1
+                        rust_editor.fails(code, lambda: os.fsync(fd))
+                        rust_editor.fails(code, lambda: os.close(fd))
+                    journal, = stage.glob("*.json")
+                    expected = "aborted" if key == "conflict" else "completing"
+                    assert json.loads(journal.read_bytes())["multipart"]["step"] == expected
+                    draft = b"AB"+original[2:]
+                    export(stage, draft)
+                    assert read(key) == (draft if key == "lost" else b"A"+original[1:])
+                    check_pending()
+                    print("PASS smart", key)
+            assert server.calls == 1 and server.code == 200
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def coverage():
+    """PUT-only edits must not contaminate the sparse-edit calibration."""
+    env.update(RUSTFS_FUSE_LAB_COPY="w17-smart", RFF_SMART_TRACE="1")
+    for count in (3, 4):
+        key = f"size{count}"
+        model = bytearray(count*PART)
+        assert put(key, bytes(model)) == 200
+        with TemporaryFile() as trace:
+            with session(stderr=trace) as (mnt, _, _):
+                with (mnt/key).open("r+b", buffering=0) as f:
+                    for i, offset in enumerate((10, PART-1, 20, PART+5)):
+                        events.seek(0, 2)
+                        if i == 3:
+                            f.truncate(len(model)-1)
+                            model.pop()
+                        assert os.pwrite(f.fileno(), b"AB", offset) == 2
+                        model[offset:offset+2] = b"AB"
+                        os.fsync(f.fileno())
+                        os.fsync(f.fileno())
+                        stats = collect()
+                        expected = PART if count == 4 and i == 2 else len(model)
+                        assert stats["upload"] == expected and stats["copied"] == len(model)-expected
+                        assert read(key) == model
+                        check_pending()
+            trace.seek(0)
+            choices = [line.split()[1] for line in trace if line.startswith(b"smart ")]
+            assert choices == ([b"false", b"true"] if count == 4 else [])
+        assert status(client.delete_object, Key=key) == 204
+    print("PASS smart size, coverage, resize and clean sync")
+
+
+def bench():
+    number = int(os.environ["W17_ROUND"])
+    variants = ("put", "parallel", "smart")
+    traces = {}
+    handles = {}
+    model = bytearray(8*PART)
+    with ExitStack() as stack:
+        for key in variants:
+            assert put(key, bytes(model)) == 200
+            env.update(RUSTFS_FUSE_LAB_COPY="w17-"+key, RFF_SMART_TRACE="1")
+            traces[key] = stack.enter_context(TemporaryFile())
+            mount, _, _ = stack.enter_context(session(stderr=traces[key]))
+            handles[key] = stack.enter_context((mount/key).open("r+b", buffering=0)).fileno()
+        sleep(.1)
+        cursor = 0
+        for rep in range(36 if os.environ["W17_MODE"] == "full" else 8):
+            offset = rep%8*PART + 42 + rep*7919
+            model[offset] = 120
+            for key in list(permutations(variants))[(rep+3*number)%6]:
+                events.seek(0, 2)
+                fd = handles[key]
+                start = monotonic_ns()
+                assert os.pwrite(fd, b"x", offset) == 1
+                sync = monotonic_ns()
+                os.fsync(fd)
+                end = monotonic_ns()
+                traffic = collect()
+                copied = traffic["copied"]
+                assert traffic["download"] == 0 and copied in (0, 7*PART), traffic
+                assert traffic["upload"] == len(model)-copied
+                if key == "smart":
+                    trace = traces[key]
+                    lines = os.pread(trace.fileno(), 65536, cursor)
+                    cursor += len(lines)
+                    event, = [s for s in lines.splitlines() if s.startswith(b"smart ")]
+                    _, choice, ns = event.split()
+                    assert choice == (b"true" if copied else b"false")
+                    traffic["decision_ns"] = int(ns)
+                else:
+                    assert bool(copied) == (key == "parallel")
+                assert read(key) == model
+                check_pending()
+                print(json.dumps(dict(run=bucket, route=os.environ["BENCH_ROUTE"], round=number,
+                                      rep=rep, variant=key, offset=offset, ns=end-start,
+                                      sync_ns=end-sync, **traffic)))
+    for key in variants:
+        assert status(client.delete_object, Key=key) == 204
+    print("PASS persistent smart")
+
+
+if __name__ == "__main__":
+    if os.environ["W17_MODE"] == "smoke":
+        safety()
+        coverage()
+    bench()

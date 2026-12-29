@@ -56,11 +56,31 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 fn persist(dir: &Path, id: u64, record: &Intent) -> io::Result<()> {
+    let sync_write =
+        cfg!(feature = "lab-timing") && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("journal");
+    persist_with(dir, id, record, sync_write)
+}
+
+// Each replacement is one contiguous write. O_SYNC covers the temporary
+// file's data and metadata. The rename still requires its own directory sync.
+fn persist_with(dir: &Path, id: u64, record: &Intent, sync_write: bool) -> io::Result<()> {
+    let bytes = serde_json::to_vec(record)?;
     let temp = dir.join(format!("{id}.next"));
-    let mut f = private(&temp)?;
+    let mut f = if sync_write {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_SYNC)
+            .open(&temp)?
+    } else {
+        private(&temp)?
+    };
     let result = (|| {
-        f.write_all(&serde_json::to_vec(record)?)?;
-        f.sync_all()?;
+        f.write_all(&bytes)?;
+        if !sync_write {
+            f.sync_all()?;
+        }
         fs::rename(&temp, dir.join(format!("{id}.json")))?;
         sync_dir(dir)
     })();
@@ -347,6 +367,37 @@ mod tests {
             errno: None,
         }
     }
+    #[test]
+    fn journal_modes_keep_format_and_refuse_existing_temp() {
+        for sync_write in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut intent = record();
+            let base = dir.path().join("2.json");
+            let next = dir.path().join("2.next");
+            persist_with(dir.path(), 2, &intent, sync_write).unwrap();
+            let old = fs::read(&base).unwrap();
+            assert_eq!(old, serde_json::to_vec(&intent).unwrap());
+            assert_eq!(base.metadata().unwrap().mode() & 0o777, 0o600);
+            fs::write(&next, b"other").unwrap();
+            intent.phase = Phase::Sending;
+            assert_eq!(
+                persist_with(dir.path(), 2, &intent, sync_write)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::AlreadyExists
+            );
+            assert_eq!(fs::read(&base).unwrap(), old);
+            assert_eq!(fs::read(&next).unwrap(), b"other");
+            fs::remove_file(&next).unwrap();
+            persist_with(dir.path(), 2, &intent, sync_write).unwrap();
+            assert_eq!(
+                fs::read(&base).unwrap(),
+                serde_json::to_vec(&intent).unwrap()
+            );
+            assert!(!next.exists());
+        }
+    }
+
     #[tokio::test]
     async fn multipart_export_requires_matching_schema_and_build() {
         let temp = tempfile::tempdir().unwrap();

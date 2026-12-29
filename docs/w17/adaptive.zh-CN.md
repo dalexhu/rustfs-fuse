@@ -1,6 +1,6 @@
 # W17 · 分块复制自适应并发
 
-[English](adaptive.en.md) · [固定批次](parallel.zh-CN.md) · [总耗时与 fsync](adaptive.md) · [并发变化](windows.md) · [样本](adaptive.jsonl) · [原生验证](https://github.com/dalexhu/rustfs-fuse/actions/runs/52407923019)
+[English](adaptive.en.md) · [固定批次](parallel.zh-CN.md) · [总耗时与 fsync](adaptive.md) · [并发变化](windows.md) · [样本](adaptive.jsonl) · [原生验证](https://github.com/dalexhu/rustfs-fuse/actions/runs/52407923019) · [智能提交](smart.zh-CN.md)
 
 **首次实验。** 代理两轮相对 PUT 分别回退 21.94%、15.57%，均超出 10% 限制，相对固定批次也分别慢了 4.98%、7.97%。单节点（−0.90%、−11.36%）和固定节点（+4.22%、+7.66%）均在相对 PUT 的预算内。代理的 60 次正式自适应保存中有 57 次在前四个请求完成时就降到并发 1。初始的一批慢响应可以连续触发减半，尚未等到新并发度产生的反馈。
 

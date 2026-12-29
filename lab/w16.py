@@ -26,7 +26,7 @@ def save_pair(op, size, rep, number, route):
     order = list(permutations(("base", "serial", "w16")))[(rep + 3*number) % 6]
     for variant in order:
         assert put(key, original) == 200
-        mode = "serial" if variant == "serial" else "overlap"
+        mode = "serial" if variant == "serial" else "journal"
         env["RFF_SYNC_TRACE"] = mode
         with tempfile.TemporaryFile() as trace:
             binary = BASE if variant == "base" else "/client"
@@ -38,6 +38,7 @@ def save_pair(op, size, rep, number, route):
                 trace.seek(0)
                 line, = [r.decode().split() for r in trace if r.startswith(b"sync_ns ")]
                 assert line[:2] == ["sync_ns", mode]
+                row["policy"] = mode
                 names = "sync read hash guards prepare intent put ack finish".split()
                 row["trace"] = dict(zip(names, map(int, line[2:]), strict=True))
         assert status(client.delete_object, Key=key) == 204

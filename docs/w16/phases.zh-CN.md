@@ -1,6 +1,6 @@
 # W16 · fsync 分阶段耗时分析
 
-[English](phases.en.md) · [上一轮检查](guards.zh-CN.md) · [各阶段耗时](phases.md) · [同机变化及长尾分布](tails.md) · [样本](phases.jsonl.gz) · [原生验证](https://github.com/dalexhu/rustfs-fuse/actions/runs/52407726618)
+[English](phases.en.md) · [上一轮检查](guards.zh-CN.md) · [各阶段耗时](phases.md) · [同机变化及长尾分布](tails.md) · [样本](phases.jsonl.gz) · [原生验证](https://github.com/dalexhu/rustfs-fuse/actions/runs/52407726618) · [本地日志](journal.zh-CN.md)
 
 **重叠执行仅保留在计时实验中。** 在符合条件的 60 组中，有 44 组的 fsync 中位数下降。相对串行对照，取各组变化率的中位数，fsync p50 下降 1.04%，端到端 p50 下降 1.37%。准备阶段 p95 下降 1.17%，但 fsync p95 上升 4.85%，端到端 p95 上升 5.43%。常见保存耗时的小幅改善未延伸到长尾。
 

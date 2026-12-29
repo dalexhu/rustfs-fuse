@@ -1,6 +1,6 @@
 # W16 · Where fsync spends time
 
-[中文](phases.zh-CN.md) · [Prior checks](guards.en.md) · [Stage times](phases.md) · [Paired changes and tail counts](tails.md) · [Samples](phases.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52407726618)
+[中文](phases.zh-CN.md) · [Prior checks](guards.en.md) · [Stage times](phases.md) · [Paired changes and tail counts](tails.md) · [Samples](phases.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52407726618) · [Local journal](journal.en.md)
 
 **Keep overlap in the timing lab.** It lowered typical fsync latency in 44 of the 60 eligible comparisons. The median change across those cells was −1.04% for fsync p50 and −1.37% for total p50 versus serial preparation. The median p95 changes were −1.17% for preparation, +4.85% for fsync and +5.43% for total. The small gain in typical latency did not extend to the tail.
 

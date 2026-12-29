@@ -95,6 +95,8 @@ struct Workspace {
     nodes: BTreeMap<u64, Node>,
     handles: BTreeMap<u64, Open>,
     next: u64,
+    #[cfg(feature = "lab-multipart")]
+    policy: std::cell::RefCell<crate::s3::multipart::Policy>,
     cleanup_failed: bool,
 }
 // Normal builds do not sample the clock or enable the scheduling experiment.
@@ -488,7 +490,10 @@ impl Workspace {
         let overlap = cfg!(feature = "lab-timing")
             && n.key == key
             && size <= MAX_READ as usize
-            && std::env::var("RFF_SYNC_TRACE").as_deref() != Ok("serial");
+            && !matches!(
+                std::env::var("RFF_SYNC_TRACE").as_deref(),
+                Ok("serial" | "journal")
+            );
         let prefix = format!("{key}/");
         let guards = async {
             let start = Timer::start();
@@ -546,11 +551,23 @@ impl Workspace {
         self.sending(id, intent, hash, Phase::Sending)?;
         times.intent = started.ns();
         #[cfg(feature = "lab-multipart")]
-        if let Some(base) = tag.as_deref()
+        let eligible = tag.is_some()
             && n.key == key
             && n.size == n.base_size
             && n.changes.eligible(data.len())
-            && self.store.lab_copy_enabled(&key)
+            && self.store.lab_copy_enabled(&key);
+        #[cfg(feature = "lab-multipart")]
+        let smart = eligible && std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() == Ok("w17-smart");
+        #[cfg(feature = "lab-multipart")]
+        let decision = if smart {
+            self.policy.borrow().choose(data.len(), n.changes)
+        } else {
+            None
+        };
+        #[cfg(feature = "lab-multipart")]
+        if let Some(base) = tag.as_deref()
+            && eligible
+            && (!smart || decision.as_ref().is_some_and(|d| d.copy))
         {
             let mut local_error = None;
             let result = self.rt.block_on(self.store.replace_parts(
@@ -567,6 +584,9 @@ impl Workspace {
             ));
             let etag = result.map_err(|e| local_error.unwrap_or_else(|| remote(e)))?;
             self.acknowledge(id, intent, etag.clone())?;
+            if let Some(d) = decision {
+                self.policy.borrow_mut().record(d);
+            }
             return Ok(etag);
         }
         let started = Timer::start();
@@ -578,6 +598,10 @@ impl Workspace {
         let started = Timer::start();
         self.acknowledge(id, intent, tag.clone())?;
         times.ack = started.ns();
+        #[cfg(feature = "lab-multipart")]
+        if let Some(d) = decision {
+            self.policy.borrow_mut().record(d);
+        }
         Ok(tag)
     }
     fn commit(&mut self, id: u64) -> Result<()> {
@@ -600,7 +624,7 @@ impl Workspace {
             if cfg!(feature = "lab-timing")
                 && times.put > 0
                 && let Ok(mode) = std::env::var("RFF_SYNC_TRACE")
-                && matches!(mode.as_str(), "serial" | "overlap")
+                && matches!(mode.as_str(), "serial" | "overlap" | "journal")
             {
                 let finish = started.ns();
                 let [sync, read, hash] = times.local;
@@ -810,6 +834,8 @@ pub async fn serve(store: S3Store, mount: PathBuf, stage: PathBuf, quota: u64) -
         nodes: BTreeMap::new(),
         handles: BTreeMap::new(),
         next: 0,
+        #[cfg(feature = "lab-multipart")]
+        policy: Default::default(),
         cleanup_failed: false,
     };
     workspace
@@ -862,6 +888,8 @@ mod tests {
             nodes: BTreeMap::new(),
             handles: BTreeMap::new(),
             next: 0,
+            #[cfg(feature = "lab-multipart")]
+            policy: Default::default(),
             cleanup_failed: false,
         };
         ws.insert(Node::new(String::new(), true)).unwrap();
@@ -880,7 +908,10 @@ mod tests {
             // Without overlap a local error returns before any request is sent.
             if damaged
                 && (!cfg!(feature = "lab-timing")
-                    || std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("serial"))
+                    || matches!(
+                        std::env::var("RFF_SYNC_TRACE").as_deref(),
+                        Ok("serial" | "journal")
+                    ))
             {
                 continue;
             }

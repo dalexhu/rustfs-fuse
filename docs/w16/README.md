@@ -1,6 +1,6 @@
 # W16 · Truncating saves on Linux FUSE
 
-[简体中文](README.zh-CN.md) · [Alpha.3 plan](../v0.2.0-alpha.3.en.md) · [W15 baseline](../w15/README.md) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52400388265) · [Concurrent checks](guards.en.md)
+[简体中文](README.zh-CN.md) · [Alpha.3 plan](../v0.2.0-alpha.3.en.md) · [W15 baseline](../w15/README.md) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52400388265) · [Concurrent checks](guards.en.md) · [Local journal](journal.en.md)
 
 **The performance gate failed on 2026-12-28 UTC.** All 15 native jobs completed and all 30 environments confirmed cleanup. Correctness and traffic checks passed. The independent post-run check found **7 of 72** route, operation, size and round combinations above the 10% latency budget. The workflow tested the workload only. Its green status alone does not qualify this change for release.
 
@@ -68,6 +68,6 @@ work=$(mktemp -d "$PWD/dist/w16.XXXXXXXX")
 gh run download "$RUN_ID" -D "$work/raw" \
   --pattern 'N1-*' --pattern 'A-*' --pattern 'proxy-*' --pattern 'w16-binary'
 sha=$(gh run view "$RUN_ID" --json headSha --jq .headSha)
-python3 -B lab/summarize_w16.py "$work/raw" --phases --run "$RUN_ID" --commit "$sha" \
+python3 -B lab/summarize_w16.py "$work/raw" --journal --run "$RUN_ID" --commit "$sha" \
   --pack "$work/raw.jsonl.gz" >"$work/summary.md"
 ```
