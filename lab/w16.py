@@ -23,23 +23,29 @@ BASE = "/tmp/rustfs-fuse-v0.2.0-alpha.2-linux-x86_64/rustfs-fuse"
 def save_pair(op, size, rep, number, route, storage=False):
     key = f"bench-{op}-{size}-{rep}"
     original = b"a" * (size - 1) + b"\n"
-    control = {"buffered":"barrier","barrier":"direct","direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(os.environ["RFF_SYNC_TRACE"], "serial")
+    ordinary = os.environ["RFF_SYNC_TRACE"] == "ordinary"
+    control = "twin" if ordinary else {"buffered":"barrier","barrier":"direct","direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(os.environ["RFF_SYNC_TRACE"], "serial")
     order = list(permutations(("base", control, "w16")))[(rep + 3*number) % 6]
     if storage:
         order = ("disk","ram") if (rep+number)%2 else ("ram","disk")
     for variant in order:
         assert put(key, original) == 200
-        mode = control if variant == control else os.environ["RFF_SYNC_TRACE"]
+        mode = control if variant == control and not ordinary else os.environ["RFF_SYNC_TRACE"]
         env["RFF_SYNC_TRACE"] = mode
         env["RFF_OPEN_TRACE"] = str(int(control in ("paired","direct","barrier")))
         env["RFF_BARRIER_TRACE"] = str(int(control in ("direct","barrier")))
         with tempfile.TemporaryFile() as trace:
-            binary = BASE if variant == "base" else "/client"
+            # The twin is alpha.2 again. It shows what identical builds score.
+            old = variant in ("base", "twin")
+            binary = BASE if old else "/client"
             with session(binary=binary, stderr=trace, stage_parent="/scratch" if storage and variant=="ram" else None) as (mnt, stage, proc):
                 time.sleep(.025)
                 events.seek(0, 2)
                 row = trial(mnt, stage, proc, op, size, rep, key, original)
-            if variant != "base":
+            if ordinary:
+                trace.seek(0)
+                assert b"_ns " not in trace.read(), "timing build in the ordinary gate"
+            elif variant != "base":
                 trace.seek(0)
                 line, = [r.decode().split() for r in trace if r.startswith(b"sync_ns ")]
                 assert line[:2] == ["sync_ns", mode]
@@ -63,12 +69,12 @@ def save_pair(op, size, rep, number, route, storage=False):
         target = row["roles"]["target"]
         if control in ("direct","barrier"):
             row["upstream_ms"] = target.pop("upstream_ms")
-        skip = variant != "base" and op != "byte"
+        skip = not old and op != "byte"
         assert target["download"] == (0 if skip else size), target
         assert target["calls"].get("GET304", 0) == int(skip)
         assert target["calls"]["PUT200"] == 1 and target["upload"] == row["verified"]
         print(json.dumps(dict(run=bucket, route=route, round=number, variant=variant,
-                              digest=DIGEST if variant == "base" else os.environ["W16_DIGEST"],
+                              digest=DIGEST if old else os.environ["W16_DIGEST"],
                               **row), separators=(",", ":")))
 
 
@@ -183,6 +189,7 @@ if __name__ == "__main__":
     else:
         assert group in ("byte", "empty", "short", "rewrite")
         sizes = (4096, MIB) if os.environ["RFF_SYNC_TRACE"] in ("eager", "retire", "data", "paired", "direct", "barrier", "buffered") else (4096, MIB, LIMIT)
+        full = 126 if os.environ["RFF_SYNC_TRACE"] == "ordinary" else 33
         for length in sizes:
-            for i in range(1 if os.environ["W16_MODE"] == "smoke" else 33):
+            for i in range(1 if os.environ["W16_MODE"] == "smoke" else full):
                 save_pair(group, length, i, int(os.environ["W16_ROUND"]), os.environ["BENCH_ROUTE"])

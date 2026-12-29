@@ -182,13 +182,10 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
                 counts["http"] > counts["download"] + counts["upload"], "unexpected bytes")
 
 
-def matrix(records, phases=False, journal=False):
-    sizes = SIZES[:2] if journal in ("eager","retire","data","paired","direct","barrier","buffered") else SIZES
-    phases = phases or journal
-    variants = ("base", {"buffered":"barrier","barrier":"direct","direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(journal,"serial"), "w16") if phases else VARIANTS
+def batches(records):
+    """Yield each timed batch after checking the complete set, its identity and safety."""
     pending = {(r, op, n) for r in ROUTES for op in (*OPS, "safety") for n in (1, 2)}
     runs, identities, kernels = set(), set(), {}
-    cells = []
     for m in records:
         fields = "route op round run backends cleanup samples workflow attempt commit digest kernel image"
         require(set(m) == set(fields.split()), "unexpected evidence fields")
@@ -208,6 +205,17 @@ def matrix(records, phases=False, journal=False):
         if op == "safety":
             require(m["samples"] == SAFETY, "incomplete safety checks")
             continue
+        yield m
+    require(not pending and len(identities) == 1, "incomplete matrix or mixed builds")
+
+
+def matrix(records, phases=False, journal=False):
+    sizes = SIZES[:2] if journal in ("eager","retire","data","paired","direct","barrier","buffered") else SIZES
+    phases = phases or journal
+    variants = ("base", {"buffered":"barrier","barrier":"direct","direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(journal,"serial"), "w16") if phases else VARIANTS
+    cells = []
+    for m in batches(records):
+        route, op, number = m["route"], m["op"], m["round"]
         require(len(m["samples"]) == len(sizes)*33*len(variants), "incomplete sample count")
         rows = iter(m["samples"])
         for size in sizes:
@@ -221,7 +229,6 @@ def matrix(records, phases=False, journal=False):
                     if rep >= 3:
                         measured[variant].append(row)
             cells.append((route, op, number, size, measured))
-    require(not pending and len(identities) == 1, "incomplete matrix or mixed builds")
     return sorted(cells)
 
 
