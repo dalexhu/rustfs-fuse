@@ -66,8 +66,10 @@ def sweep(b):
         yield op, width, group[3:], observed, durations
 
 
-def fuse(b, minimal=False):
+def fuse(b, minimal=False, wave=False):
     methods = ("put", "compact", "minimal") if minimal else METHODS
+    if wave:
+        methods = ("put", "minimal", "wave")
     rows = b["samples"]
     assert len(rows) == 36*3
     checks = ["PASS persistent "+methods[-1]]
@@ -87,6 +89,7 @@ def fuse(b, minimal=False):
         assert positive(s["ns"]) and positive(s["sync_ns"]) and s["sync_ns"] <= s["ns"]
         upload, requests = {"put": (64,4), "parallel": (8,15),
                             "compact": (5,7+part_count(rep)),
+                            "wave": (5,9+int(rep%8 != 0)),
                             "minimal": (5,9+int(rep%8 != 0))}[variant]
         assert (s["upload"],s["copied"],s["download"]) == (upload*MIB,(64-upload)*MIB,0)
         assert s["requests"] == requests and s["http"] > s["upload"]
@@ -103,15 +106,18 @@ def line(*values):
 def report(batches, mode, run, commit):
     server = mode == "sweep"
     target, control = ("minimal","compact") if mode == "minimal" else ("compact","parallel")
+    if mode == "wave":
+        target, control = "wave", "minimal"
     assert len(batches) == 6 and run.isdecimal() and re.fullmatch("[a-f0-9]{40}",commit)
     identities, hosts, ids = set(), {}, set()
     failures = 0
+    timing = []
     header = ["Route","Round","Method"]
     if server:
         header += ["Width","p50 ms","p95 ms","Parts p50 ms","CPU p50 ms","RX MiB","TX MiB",
                    "Encodes","Encode ms","Rename ms","Integrity ms","Admission ms","Setup ms","Lock ms"]
     else:
-        header += ["p50 ms","p95 ms","Sync p95 ms","vs PUT %","vs compact %" if mode == "minimal" else "vs fixed %","Upload MiB",
+        header += ["p50 ms","p95 ms","Sync p95 ms","vs PUT %","vs minimal %" if mode == "wave" else "vs compact %" if mode == "minimal" else "vs fixed %","Upload MiB",
                    "Copy MiB","Requests avg","HTTP MiB avg"]
     line(*header)
     line(*["---"]*len(header))
@@ -136,10 +142,16 @@ def report(batches, mode, run, commit):
                      total("cpu_us")/1e3,total("rx")/MIB,total("tx")/MIB,count,
                      *(stages if width else ["—"]*len(stages)))
         else:
-            groups = fuse(b, mode == "minimal")
+            groups = fuse(b, mode == "minimal", mode == "wave")
             tail = {k:p95([r["ns"] for r in rows]) for k,rows in groups.items()}
             failures += 10*tail[target] > 11*tail["put"]
             for name,rows in groups.items():
+                if mode == "wave":
+                    write = [s["ns"] - s["sync_ns"] for s in rows]
+                    ranked = sorted(rows, key=lambda s: s["ns"])[28]
+                    timing.append((route, rnd, name, median(write)/1e6, p95(write)/1e6,
+                                   ranked["rep"], (ranked["ns"]-ranked["sync_ns"])/1e6,
+                                   ranked["sync_ns"]/1e6, (tail[name]-1.1*tail["put"])/1e6))
                 line(route,rnd,name,median(s["ns"] for s in rows)/1e6,tail[name]/1e6,
                      p95([s["sync_ns"] for s in rows])/1e6,
                      100*(tail[name]/tail["put"]-1),100*(tail[name]/tail[control]-1),
@@ -148,12 +160,19 @@ def report(batches, mode, run, commit):
     assert len(identities) == 1
     if not server:
         print(f"\n{failures} / 6 {target} p95 > PUT + 10% / 超出预算")
+    if timing:
+        print("\n## Write time and total rank 29 / 写入耗时与总耗时第 29 位样本（ms）\n")
+        line("Route","Round","Method","Write p50","Write p95","Rep at rank 29",
+             "Write at rank 29","Sync at rank 29","Total p95 − 1.1 × PUT p95")
+        line(*["---"]*9)
+        for row in timing:
+            line(*row)
     return failures
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("mode",choices=("sweep","compact","minimal"))
+    cli.add_argument("mode",choices=("sweep","compact","minimal","wave"))
     cli.add_argument("source",type=Path)
     cli.add_argument("--run",required=True)
     cli.add_argument("--commit",required=True)

@@ -15,9 +15,12 @@ def change(a,b):
     return 100*(b/a-1)
 
 
-def compare(previous,current):
+def compare(previous,current,retire=False):
+    control = "eager" if retire else "serial"
+    interval = ("ack","finish") if retire else ("prepare","intent")
+    label = "Ack + finish" if retire else "Prepare + intent"
     require(previous.keys() == current.keys(), "different test cells")
-    print("|Route|Op|Round|Bytes|Old vs α2 %|New vs α2 %|Serial vs α2 %|Open Δ %|Prepare + intent Δ %|Sync Δ %|Total Δ %|Status|")
+    print(f"|Route|Op|Round|Bytes|Old vs α2 %|New vs α2 %|{control.title()} vs α2 %|Open Δ %|{label} Δ %|Sync Δ %|Total Δ %|Status|")
     print("|---"*12+"|")
     counts = dict(clear=0, persistent=0, new=0, pass_both=0)
     groups = {}
@@ -30,17 +33,17 @@ def compare(previous,current):
             rows = pair[variant]
             def phase(k):
                 return p95([r["ns"][k] for r in rows])
-            # Intent sync moves inside prepare. Compare the entire interval.
-            pre = p95([r["trace"]["prepare"]+r["trace"]["intent"] for r in rows])
+            # Add adjacent stages per save before taking the percentile.
+            pre = p95([sum(r["trace"][k] for k in interval) for r in rows])
             return phase("open"), pre, phase("sync"), phase("total")
-        ctrl = times("serial")
+        ctrl = times(control)
         delta = [change(a,b) for a,b in zip(ctrl,times("w16"))]
-        groups.setdefault(key[1],[]).append(delta)
+        groups.setdefault(key[0] if retire else key[1],[]).append(delta)
         if name != "pass_both":
             cols = [change(old,prior),change(base,candidate),change(base,ctrl[-1]),*delta]
             print("|"+"|".join(map(str,key))+"|"+"|".join(f"{x:+.2f}" for x in cols)+f"|{name}|")
     print("\n"+" · ".join(f"{k} {v}" for k,v in counts.items()))
-    print("\n|Op|Cells|Open Δ %|Prepare + intent Δ %|Sync Δ %|Total Δ %|")
+    print(f"\n|{'Route' if retire else 'Op'}|Cells|Open Δ %|{label} Δ %|Sync Δ %|Total Δ %|")
     print("|---"*6+"|")
     for op,rows in [*groups.items(),("All",sum(groups.values(),[]))]:
         print(f"|{op}|{len(rows)}|"+"|".join(f"{median(c):+.2f}" for c in zip(*rows))+"|")
@@ -51,9 +54,12 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("previous")
     cli.add_argument("current")
-    cli.add_argument("--small", action="store_true")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--small", action="store_true")
+    mode.add_argument("--retire", action="store_true")
     args = cli.parse_args()
-    previous = load(args.previous, True)
+    previous = load(args.previous, "eager" if args.retire else True)
     if args.small:
         previous = {k:v for k,v in previous.items() if k[-1] <= 1 << 20}
-    compare(previous, load(args.current, "eager" if args.small else "pipeline"))
+    mode = "retire" if args.retire else "eager" if args.small else "pipeline"
+    compare(previous, load(args.current, mode), args.retire)

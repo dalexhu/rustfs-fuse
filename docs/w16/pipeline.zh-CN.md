@@ -1,6 +1,6 @@
 # W16 · 远端检查期间预写日志
 
-[English](pipeline.en.md) · [上轮九组回退](journal.zh-CN.md) · [逐组追踪](matched.md) · [完整结果](pipeline.md) · [样本](pipeline.jsonl.gz) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52420830305)
+[English](pipeline.en.md) · [上轮九组回退](journal.zh-CN.md) · [逐组追踪](matched.md) · [完整结果](pipeline.md) · [样本](pipeline.jsonl.gz) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52420830305) · [确认后清理](retire.zh-CN.md)
 
 **完整复测中，原 9 组有 8 组回到预算内。** 代理第二轮的 4 KiB 短写仍超标（相对 alpha.2 为 +13.64%）。另有 5 组新增，合计 6/72，均为 1 MiB 及以下文件。全部组相对串行对照的 p95 配对变化中位数分别为准备加意图 −8.29%、fsync −3.68%、总耗时 −2.40%。7,128 次保存的内容及流量检查和 6 轮安全测试通过，完整性能门槛未过。
 

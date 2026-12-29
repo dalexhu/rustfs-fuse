@@ -23,10 +23,11 @@ BASE = "/tmp/rustfs-fuse-v0.2.0-alpha.2-linux-x86_64/rustfs-fuse"
 def save_pair(op, size, rep, number, route):
     key = f"bench-{op}-{size}-{rep}"
     original = b"a" * (size - 1) + b"\n"
-    order = list(permutations(("base", "serial", "w16")))[(rep + 3*number) % 6]
+    control = "eager" if os.environ["RFF_SYNC_TRACE"] == "retire" else "serial"
+    order = list(permutations(("base", control, "w16")))[(rep + 3*number) % 6]
     for variant in order:
         assert put(key, original) == 200
-        mode = "serial" if variant == "serial" else os.environ["RFF_SYNC_TRACE"]
+        mode = control if variant == control else os.environ["RFF_SYNC_TRACE"]
         env["RFF_SYNC_TRACE"] = mode
         with tempfile.TemporaryFile() as trace:
             binary = BASE if variant == "base" else "/client"
@@ -150,7 +151,7 @@ if __name__ == "__main__":
         safety()
     else:
         assert group in ("byte", "empty", "short", "rewrite")
-        sizes = (4096, MIB) if os.environ["RFF_SYNC_TRACE"] == "eager" else (4096, MIB, LIMIT)
+        sizes = (4096, MIB) if os.environ["RFF_SYNC_TRACE"] in ("eager", "retire") else (4096, MIB, LIMIT)
         for length in sizes:
             for i in range(1 if os.environ["W16_MODE"] == "smoke" else 33):
                 save_pair(group, length, i, int(os.environ["W16_ROUND"]), os.environ["BENCH_ROUTE"])

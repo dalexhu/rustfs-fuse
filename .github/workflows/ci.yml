@@ -70,6 +70,12 @@ jobs:
           python3 -B lab/summarize_w16.py docs/w16/small.jsonl.gz --small --report-only \
             --run 52423526206 --commit fba266e5e60dec09ab2d462a129461e526192751 | diff - docs/w16/small.md
           python3 -B lab/pipeline_check.py docs/w16/journal.jsonl.gz docs/w16/small.jsonl.gz --small | diff - docs/w16/small-matched.md
+          python3 -B lab/summarize_w16.py docs/w16/retire.jsonl.gz --retire --report-only \
+            --run 52424800211 --commit 0b3af7a8c2219072277371223ca9bfae6e5daa48 | diff - docs/w16/retire.md
+          python3 -B lab/pipeline_check.py docs/w16/small.jsonl.gz docs/w16/retire.jsonl.gz --retire | diff - docs/w16/retire-matched.md
+          python3 -B lab/sparse_cost.py wave docs/w17/wave.jsonl --run 52424970846 \
+            --commit 344398b25dad2580ffaaa4a267843ef555e3404a | diff - docs/w17/wave.md
+          python3 -B lab/tail_test.py
       - name: Check isolated lab features
         run: |
           cargo clippy --locked --offline --all-targets --all-features -- -D warnings

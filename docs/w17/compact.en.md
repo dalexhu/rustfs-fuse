@@ -1,6 +1,6 @@
 # W17 · Smaller uploads and fewer clean ranges
 
-[中文](compact.zh-CN.md) · [Rolling policy](smart.en.md) · [RustFS stages](../server/sweep.en.md)
+[中文](compact.zh-CN.md) · [Rolling policy](smart.en.md) · [RustFS stages](../server/sweep.en.md) · [Batch checkpoints](wave.en.md)
 
 **Client upload reached 5 MiB per measured one-byte edit of 64 MiB on all three routes.** That saves 92.19% versus full PUT and 37.5% versus fixed 8 MiB upload. The remaining 59 MiB is copied on the server. This does not reduce the replacement object's size, initial download or physical disk writes by the same percentage.
 

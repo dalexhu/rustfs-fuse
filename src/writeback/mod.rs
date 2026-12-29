@@ -133,6 +133,7 @@ struct SyncTimes {
     intent: u128,
     put: u128,
     ack: u128,
+    unlinked: bool,
 }
 
 struct Snapshot {
@@ -144,14 +145,17 @@ struct Snapshot {
 fn eager(size: u64) -> bool {
     cfg!(feature = "lab-timing")
         && size <= MAX_READ
-        && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("eager")
+        && matches!(
+            std::env::var("RFF_SYNC_TRACE").as_deref(),
+            Ok("eager" | "retire")
+        )
 }
 
 fn pipeline() -> bool {
     cfg!(feature = "lab-timing")
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("pipeline" | "eager")
+            Ok("pipeline" | "eager" | "retire")
         )
 }
 
@@ -167,6 +171,35 @@ fn snapshot(file: &File, size: usize) -> Result<Snapshot> {
         bytes,
         digest,
         times: [synced.since(&start), read.since(&synced), read.ns()],
+    })
+}
+
+#[cfg(feature = "lab-multipart")]
+fn window_snapshot(file: &File, size: usize, lo: usize, hi: usize) -> Result<Snapshot> {
+    use sha2::{Digest, Sha256};
+    if lo >= hi || hi > size {
+        return Err(EIO);
+    }
+    file.sync_all().map_err(local)?;
+    let mut hash = Sha256::new();
+    let mut block = vec![0; MAX_READ as usize];
+    let mut bytes = Vec::with_capacity(hi - lo);
+    for start in (0..size).step_by(block.len()) {
+        let end = (start + block.len()).min(size);
+        let slice = &mut block[..end - start];
+        file.read_exact_at(slice, start as u64).map_err(local)?;
+        hash.update(&*slice);
+        if start < hi && end > lo {
+            bytes.extend_from_slice(&slice[lo.saturating_sub(start)..hi.min(end) - start]);
+        }
+    }
+    if bytes.len() != hi - lo {
+        return Err(EIO);
+    }
+    Ok(Snapshot {
+        bytes,
+        digest: Some(journal::digest_text(&hash.finalize())),
+        times: [0; 3],
     })
 }
 
@@ -564,7 +597,29 @@ impl Workspace {
         let size = n.size as usize;
         // The FUSE callback serializes edits. Only read-only guards may overlap
         // the local snapshot. Rename stays serial in all timing modes.
-        let prepare = pipeline() && n.key == key;
+        #[cfg(feature = "lab-multipart")]
+        let window = if tag.is_some()
+            && n.key == key
+            && n.size == n.base_size
+            && n.changes.eligible(size)
+            && self.store.lab_copy_enabled(&key)
+            && std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() == Ok("w17-wave")
+        {
+            let mut dirty = n
+                .changes
+                .ranges(size, true, true)
+                .into_iter()
+                .filter(|r| r.2);
+            match (dirty.next(), dirty.next()) {
+                (Some((lo, hi, _)), None) => Some((lo, hi)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        #[cfg(not(feature = "lab-multipart"))]
+        let window: Option<(usize, usize)> = None;
+        let prepare = window.is_some() || (pipeline() && n.key == key);
         let overlap = cfg!(feature = "lab-timing")
             && n.key == key
             && (prepare || size <= MAX_READ as usize)
@@ -609,6 +664,12 @@ impl Workspace {
             let (result, remote_result) = self.rt.block_on(async {
                 tokio::join!(
                     tokio::task::spawn_blocking(move || -> Result<_> {
+                        #[cfg(feature = "lab-multipart")]
+                        let mut draft = match window {
+                            Some((lo, hi)) => window_snapshot(&file, size, lo, hi)?,
+                            None => snapshot(&file, size)?,
+                        };
+                        #[cfg(not(feature = "lab-multipart"))]
                         let mut draft = snapshot(&file, size)?;
                         let hash = draft.digest.take().ok_or(EIO)?;
                         let temp = journal::Prepared::sync(&dir, id, &mut staged, hash)?;
@@ -657,7 +718,7 @@ impl Workspace {
         let eligible = tag.is_some()
             && n.key == key
             && n.size == n.base_size
-            && n.changes.eligible(data.len())
+            && n.changes.eligible(size)
             && self.store.lab_copy_enabled(&key);
         #[cfg(feature = "lab-multipart")]
         let smart = eligible && std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() == Ok("w17-smart");
@@ -676,7 +737,11 @@ impl Workspace {
             let result = self.rt.block_on(self.store.replace_parts(
                 &key,
                 base,
-                &data,
+                crate::s3::multipart::Payload {
+                    bytes: &data,
+                    offset: window.map_or(0, |w| w.0),
+                    size,
+                },
                 n.changes,
                 |progress| {
                     self.checkpoint_parts(id, intent, progress).map_err(|code| {
@@ -692,6 +757,10 @@ impl Workspace {
             }
             return Ok(etag);
         }
+        // A partial snapshot must never reach the whole-object PUT path.
+        if window.is_some() || data.len() != size {
+            return Err(EIO);
+        }
         let started = Timer::start();
         let tag = self
             .rt
@@ -699,7 +768,18 @@ impl Workspace {
             .map_err(remote)?;
         times.put = started.ns();
         let started = Timer::start();
-        self.acknowledge(id, intent, tag.clone())?;
+        if cfg!(feature = "lab-timing")
+            && n.key == key
+            && intent.base.is_some()
+            && n.base_size <= MAX_READ
+            && size <= MAX_READ as usize
+            && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("retire")
+        {
+            self.unlink_confirmed(id, intent, tag.clone())?;
+            times.unlinked = true;
+        } else {
+            self.acknowledge(id, intent, tag.clone())?;
+        }
         times.ack = started.ns();
         #[cfg(feature = "lab-multipart")]
         if let Some(d) = decision {
@@ -723,13 +803,20 @@ impl Workspace {
         }
         let result = result.and_then(|tag| {
             let started = Timer::start();
-            self.finish(id)?;
+            if times.unlinked {
+                if let Err(code) = self.sync_retirement() {
+                    self.fail(id, &mut intent, code);
+                    return Err(code);
+                }
+            } else {
+                self.finish(id)?;
+            }
             if cfg!(feature = "lab-timing")
                 && times.put > 0
                 && let Ok(mode) = std::env::var("RFF_SYNC_TRACE")
                 && matches!(
                     mode.as_str(),
-                    "serial" | "overlap" | "journal" | "pipeline" | "eager"
+                    "serial" | "overlap" | "journal" | "pipeline" | "eager" | "retire"
                 )
             {
                 let finish = started.ns();
@@ -1000,6 +1087,45 @@ mod tests {
         };
         ws.insert(Node::new(String::new(), true)).unwrap();
         ws
+    }
+    #[tokio::test]
+    async fn retire_only_after_verified_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(&dir).await;
+        let mut n = Node::new("doc".into(), false);
+        n.tag = Some("\"old\"".into());
+        let id = ws.insert(n).unwrap();
+        let mut intent = ws.intent(id, None).unwrap();
+        let path = ws.root.join(format!("{id}.json"));
+        assert_eq!(
+            ws.unlink_confirmed(id, &mut intent, "\"new\"".into()),
+            Err(EIO)
+        );
+        ws.sending(id, &mut intent, journal::digest(b"x"), Phase::Sending)
+            .unwrap();
+        assert_eq!(ws.unlink_confirmed(id, &mut intent, "".into()), Err(EIO));
+        assert!(path.exists());
+        ws.unlink_confirmed(id, &mut intent, "\"new\"".into())
+            .unwrap();
+        assert!(!path.exists());
+        // Simulate the error branch after unlink and before durable cleanup.
+        ws.fail(id, &mut intent, EIO);
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(record["phase"], "confirmed");
+        assert_eq!(record["confirmed"], "\"new\"");
+        assert_eq!(record["errno"], EIO);
+    }
+    #[cfg(feature = "lab-multipart")]
+    #[test]
+    fn streamed_digest_covers_clean_prefix_and_suffix() {
+        let f = tempfile::tempfile().unwrap();
+        let data: Vec<_> = (0..2 * MAX_READ + 37).map(|i| (i % 251) as u8).collect();
+        f.write_all_at(&data, 0).unwrap();
+        let lo = MAX_READ as usize - 2;
+        let snap = window_snapshot(&f, data.len(), lo, lo + 9).unwrap();
+        assert_eq!(snap.bytes, &data[lo..lo + 9]);
+        assert_eq!(snap.digest.unwrap(), journal::digest(&data));
+        assert!(window_snapshot(&f, data.len() + 1, lo, lo + 9).is_err());
     }
     // Withhold every reply until all three checks arrive. A serial implementation
     // times out. Deny HEAD and tagging together to check error precedence.

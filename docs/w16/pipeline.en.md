@@ -1,6 +1,6 @@
 # W16 · Preparing the journal during remote checks
 
-[中文](pipeline.zh-CN.md) · [Prior nine misses](journal.en.md) · [Matched cells](matched.md) · [Complete results](pipeline.md) · [Samples](pipeline.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52420830305)
+[中文](pipeline.zh-CN.md) · [Prior nine misses](journal.en.md) · [Matched cells](matched.md) · [Complete results](pipeline.md) · [Samples](pipeline.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52420830305) · [Confirmation cleanup](retire.en.md)
 
 **Eight of the prior nine cells cleared the threshold in the full rerun.** The 4 KiB short write through the proxy in round 2 remained above budget (+13.64% versus alpha.2). Five new misses brought the total to 6/72. All affected files were at most 1 MiB. Across all cells, median paired changes in p95 versus the serial control were −8.29% for preparation plus intent, −3.68% for fsync and −2.40% for total. The full gate failed despite successful content and traffic checks on 7,128 saves and six safety cycles.
 

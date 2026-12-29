@@ -10,6 +10,8 @@ from w17_client import (PART, bucket, check_pending, collect, env, events, put,
 
 
 def compact_mode():
+    if os.getenv("W17_SMART") == "4":
+        return "w17-wave"
     return "w17-minimal" if os.getenv("W17_SMART") == "3" else "w17-compact"
 
 
@@ -132,6 +134,8 @@ def bench(compact=False):
     variants = ("put", "parallel", "compact" if compact else "smart")
     if os.getenv("W17_SMART") == "3":
         variants = ("put","compact","minimal")
+    if os.getenv("W17_SMART") == "4":
+        variants = ("put", "minimal", "wave")
     traces = {}
     handles = {}
     model = bytearray(8*PART)
@@ -159,7 +163,7 @@ def bench(compact=False):
                 copied = traffic["copied"]
                 assert traffic["download"] == 0 and copied in (0, 7*PART, 59<<20), traffic
                 assert traffic["upload"] == len(model)-copied
-                if key in ("compact","minimal"):
+                if key in ("compact","minimal","wave"):
                     assert copied == 59<<20, traffic
                 elif key == "smart":
                     trace = traces[key]
@@ -182,7 +186,7 @@ def bench(compact=False):
 
 
 if __name__ == "__main__":
-    compact = os.getenv("W17_SMART") in ("2","3")
+    compact = os.getenv("W17_SMART") in ("2","3","4")
     if os.environ["W17_MODE"] == "smoke":
         safety(compact)
         if compact:

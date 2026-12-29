@@ -1,6 +1,6 @@
 # W17 · 缩小上传窗口并合并复制范围
 
-[English](compact.en.md) · [滚动策略](smart.zh-CN.md) · [RustFS 分阶段成本](../server/sweep.zh-CN.md)
+[English](compact.en.md) · [滚动策略](smart.zh-CN.md) · [RustFS 分阶段成本](../server/sweep.zh-CN.md) · [批次检查点](wave.zh-CN.md)
 
 **三条路径中，64 MiB 文件每次实测单字节改写均上传 5 MiB。** 相对整对象 PUT 节省 92.19%，相对固定 8 MiB 上传节省 37.5%。剩余 59 MiB 在服务端复制。不能据此认定替换对象大小、首次下载或物理磁盘写入也同比减少。
 

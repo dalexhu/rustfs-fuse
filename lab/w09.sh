@@ -71,7 +71,7 @@ if [[ $suite == w17client ]]; then
     install -m755 /pkg/w17 /client
   '
   script=w17_client.py
-  if [[ ${W17_SMART:-} =~ ^[123]$ ]]; then script=w17_smart.py; fi
+  if [[ ${W17_SMART:-} =~ ^[1234]$ ]]; then script=w17_smart.py; fi
   docker exec -u tester -e RFF_VERIFY_ALL=0 -e RUSTFS_FUSE_LAB_COPY=w17-adaptive -e W17_MODE -e W17_DIGEST \
     -e W17_SMART -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" timeout 2100 python3 -Bu /lab/"$script"
 elif [[ $suite == w16 ]]; then

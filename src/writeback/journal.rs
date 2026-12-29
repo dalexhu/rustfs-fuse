@@ -38,9 +38,12 @@ pub(super) struct Intent {
     errno: Option<i32>,
 }
 pub(super) fn digest(bytes: &[u8]) -> String {
+    digest_text(&Sha256::digest(bytes))
+}
+pub(super) fn digest_text(hash: &[u8]) -> String {
     use std::fmt::Write;
     let mut text = String::with_capacity(64);
-    for b in Sha256::digest(bytes) {
+    for b in hash {
         write!(text, "{b:02x}").unwrap();
     }
     text
@@ -208,6 +211,30 @@ impl Workspace {
         };
         persist(&self.root, id, intent).map_err(local)
     }
+    // Same-key conditional PUT only. Until a successful directory sync a
+    // crash may leave Sending. Recovery must still treat it as uncertain.
+    pub(super) fn unlink_confirmed(
+        &self,
+        id: u64,
+        intent: &mut Intent,
+        etag: String,
+    ) -> Result<()> {
+        if intent.source.is_some()
+            || intent.phase != Phase::Sending
+            || intent.sha256.is_none()
+            || !crate::file::strong_tag(&etag)
+        {
+            return Err(EIO);
+        }
+        intent.confirmed = Some(etag);
+        intent.phase = Phase::Confirmed;
+        fs::remove_file(self.root.join(format!("{id}.json"))).map_err(local)
+    }
+
+    pub(super) fn sync_retirement(&self) -> Result<()> {
+        sync_dir(&self.root).map_err(local)
+    }
+
     pub(super) fn finish(&self, id: u64) -> Result<()> {
         fs::remove_file(self.root.join(format!("{id}.json"))).map_err(local)?;
         sync_dir(&self.root).map_err(local)

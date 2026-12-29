@@ -24,7 +24,12 @@ impl Changes {
     }
     // Keep the original dirty mask for recovery. Only reuse source bytes
     // outside the complete interval of every accepted write.
-    fn ranges(self, size: usize, compact: bool, minimal: bool) -> Vec<(usize, usize, bool)> {
+    pub(crate) fn ranges(
+        self,
+        size: usize,
+        compact: bool,
+        minimal: bool,
+    ) -> Vec<(usize, usize, bool)> {
         const WINDOW: usize = 5 << 20;
         let max_copy = if minimal { 64 << 20 } else { 24 << 20 };
         let mut ranges = Vec::new();
@@ -344,6 +349,24 @@ async fn send_batches<F: Future<Output = Result<String>>>(
     Ok(())
 }
 
+pub(crate) struct Payload<'a> {
+    pub bytes: &'a [u8],
+    pub offset: usize,
+    pub size: usize,
+}
+
+impl Payload<'_> {
+    fn part(&self, start: usize, end: usize) -> Result<&[u8]> {
+        let lo = start
+            .checked_sub(self.offset)
+            .ok_or(StoreError::InvalidResponse)?;
+        let hi = end
+            .checked_sub(self.offset)
+            .ok_or(StoreError::InvalidResponse)?;
+        self.bytes.get(lo..hi).ok_or(StoreError::InvalidResponse)
+    }
+}
+
 impl S3Store {
     pub(crate) fn lab_copy_enabled(&self, key: &str) -> bool {
         self.endpoint.trim_end_matches('/') == "http://127.0.0.1:9080"
@@ -355,7 +378,8 @@ impl S3Store {
                     | "w17-adaptive"
                     | "w17-smart"
                     | "w17-compact"
-                    | "w17-minimal")
+                    | "w17-minimal"
+                    | "w17-wave")
             )
             && !key.is_empty()
             && key
@@ -367,17 +391,24 @@ impl S3Store {
         &self,
         key: &str,
         base: &str,
-        bytes: &[u8],
+        source: Payload<'_>,
         changes: Changes,
         mut checkpoint: impl FnMut(&Progress) -> Result<()>,
     ) -> Result<String> {
-        if !self.lab_copy_enabled(key) || !strong_tag(base) || !changes.eligible(bytes.len()) {
+        if !self.lab_copy_enabled(key) || !strong_tag(base) || !changes.eligible(source.size) {
             return Err(StoreError::InvalidResponse);
         }
         let mode = std::env::var("RUSTFS_FUSE_LAB_COPY");
-        let minimal = mode.as_deref() == Ok("w17-minimal");
+        let wave = mode.as_deref() == Ok("w17-wave");
+        let minimal = wave || mode.as_deref() == Ok("w17-minimal");
         let compact = minimal || mode.as_deref() == Ok("w17-compact");
-        let ranges = changes.ranges(bytes.len(), compact, minimal);
+        let ranges = changes.ranges(source.size, compact, minimal);
+        // Validate every upload window before starting any multipart mutation.
+        for &(lo, hi, dirty) in &ranges {
+            if dirty {
+                source.part(lo, hi)?;
+            }
+        }
         let mut state = Progress {
             ranges: compact.then(|| ranges.clone()),
             step: Step::Starting,
@@ -406,19 +437,20 @@ impl S3Store {
             let mut completed = Vec::new();
             let schedule = match std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() {
                 Ok("w17-adaptive") => Schedule::Adaptive(changes.0),
-                Ok("w17-parallel" | "w17-smart" | "w17-compact" | "w17-minimal") => {
+                Ok("w17-parallel" | "w17-smart" | "w17-compact" | "w17-minimal" | "w17-wave") => {
                     Schedule::Fixed(4)
                 }
                 _ => Schedule::Fixed(1),
             };
             let uid = &uid;
             let ranges = &ranges;
+            let source = &source;
             send_batches(
                 ranges.len(),
                 schedule,
                 |i| async move {
                     let (start, stop, upload) = ranges[i];
-                    let chunk = &bytes[start..stop];
+
                     let number = (i + 1) as i32;
                     let etag = if upload {
                         valid(
@@ -428,14 +460,14 @@ impl S3Store {
                                 .key(key)
                                 .upload_id(uid)
                                 .part_number(number)
-                                .body(chunk.to_vec().into())
+                                .body(source.part(start, stop)?.to_vec().into())
                                 .send()
                                 .await
                                 .map_err(error)?
                                 .e_tag,
                         )?
                     } else {
-                        let end = start + chunk.len() - 1;
+                        let end = stop - 1;
                         valid(
                             self.client
                                 .upload_part_copy()
@@ -464,11 +496,16 @@ impl S3Store {
                             .build(),
                     );
                     state.parts.push(etag);
-                    checkpoint(&state)
+                    // All requests in this batch have drained. Publish one ordered
+                    // checkpoint before the next batch or the completion guard.
+                    if !wave || (i + 1) % 4 == 0 || i + 1 == ranges.len() {
+                        checkpoint(&state)?;
+                    }
+                    Ok(())
                 },
             )
             .await?;
-            self.plain_version(key, base, bytes.len() as u64).await?;
+            self.plain_version(key, base, source.size as u64).await?;
             state.step = Step::Completing;
             checkpoint(&state)?;
             attempted = true;
@@ -671,6 +708,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn upload_window_never_substitutes_missing_bytes() {
+        let data = Payload {
+            bytes: b"abc",
+            offset: 10,
+            size: 30,
+        };
+        assert_eq!(data.part(10, 13).unwrap(), b"abc");
+        assert!(data.part(9, 11).is_err());
+        assert!(data.part(12, 14).is_err());
     }
 
     #[test]
