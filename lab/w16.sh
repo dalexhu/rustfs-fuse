@@ -3,9 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 route=${1:?N1, A or proxy}
-export W16_GROUP=${2:?safety, byte, short, empty, rewrite or regression} W16_MODE=${3:-smoke}
+export W16_GROUP=${2:?safety, byte, short, empty, rewrite or regression or storage} W16_MODE=${3:-smoke}
 case $route in N1) layout=single ;; A|proxy) layout=memory ;; *) exit 2 ;; esac
-case $W16_GROUP in safety|byte|empty|short|rewrite) ;; regression) [[ $route == N1 && $W16_MODE == smoke ]] ;; *) exit 2 ;; esac
+case $W16_GROUP in storage) [[ $route != N1 && $W16_MODE == smoke ]] || exit 2; export W16_POLICY=direct ;; safety|byte|empty|short|rewrite) ;; regression) [[ $route == N1 && $W16_MODE == smoke ]] ;; *) exit 2 ;; esac
 case $W16_MODE in full) rounds=2 ;; smoke) rounds=1 ;; *) exit 2 ;; esac
 export RFF_PACKAGES="$PWD/dist/packages" RFF_TEST_IMAGE=local/rff-w89:dev
 export W11_SHA256=40553eee5ee6553790188f636d6a855a06344048f177201b2652e9527615f8e0

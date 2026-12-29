@@ -1,6 +1,6 @@
 # W17 · 三次独立双轮复测
 
-[English](stability.en.md) · [首次实验](dsync.zh-CN.md) · [完整对照](stability.md) · [校验脚本](../../lab/stability.py)
+[English](stability.en.md) · [首次实验](dsync.zh-CN.md) · [完整对照](stability.md) · [校验脚本](../../lab/stability.py) · [完整编辑周期](cycle.zh-CN.md)
 
 **2026-12-29 UTC 共 18/18 组达标。** 含预热的 1,944 次保存均通过内容与未完成上传检查，18 个环境全部清理。dsync p95 相对整对象 PUT 在 N1 为 −44.972% 至 −22.728%，直连 A 为 −12.029% 至 +8.890%，代理为 −19.787% 至 +6.924%。最接近上限的是 52427886542 的直连 A 第 1 轮，388.273 ms 对 356.574 ms，距离上限约 3.958 ms。
 

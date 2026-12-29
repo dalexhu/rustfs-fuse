@@ -33,10 +33,12 @@ def args(mount, stage):
 
 
 @contextmanager
-def session(dirty=False, readonly=False, binary="/client", stderr=None):
+def session(dirty=False, readonly=False, binary="/client", stderr=None, stage_parent=None):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         mount, stage = root / "mnt", root / "stage"
+        if stage_parent is not None:
+            stage = Path(stage_parent) / root.name
         mount.mkdir()
         cmd = args(mount, stage)
         cmd[0] = binary

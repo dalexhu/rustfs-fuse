@@ -147,7 +147,7 @@ fn eager(size: u64) -> bool {
         && size <= MAX_READ
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("eager" | "retire" | "data" | "paired")
+            Ok("eager" | "retire" | "data" | "paired" | "direct")
         )
 }
 
@@ -155,7 +155,7 @@ fn pipeline() -> bool {
     cfg!(feature = "lab-timing")
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("pipeline" | "eager" | "retire" | "data" | "paired")
+            Ok("pipeline" | "eager" | "retire" | "data" | "paired" | "direct")
         )
 }
 
@@ -205,7 +205,10 @@ fn snapshot(file: &File, size: usize) -> Result<Snapshot> {
     // file barrier before Sending and the independent directory barrier.
     if cfg!(feature = "lab-timing")
         && size <= MAX_READ as usize
-        && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("data")
+        && matches!(
+            std::env::var("RFF_SYNC_TRACE").as_deref(),
+            Ok("data" | "direct")
+        )
     {
         file.sync_data().map_err(local)?;
     } else {
@@ -425,18 +428,27 @@ impl Workspace {
             // Only the private .next can exist before both remote guards pass.
             let intent = self.intent(id, None)?;
             let dir = self.root.clone();
-            let (skip, prepared) = self.rt.block_on(async {
+            let started = Timer::start();
+            let ((skip, remote_ns), prepared) = self.rt.block_on(async {
                 tokio::join!(
-                    checks,
-                    tokio::task::spawn_blocking(move || journal::Prepared::write(
-                        &dir, id, &intent
-                    ))
+                    async { (checks.await, started.ns()) },
+                    tokio::task::spawn_blocking(move || {
+                        let local = Timer::start();
+                        let result = journal::Prepared::write(&dir, id, &intent);
+                        (result, local.ns())
+                    })
                 )
             });
             if !skip? {
                 return Ok(false);
             }
-            self.install_prepared(id, Some(prepared.map_err(|_| EIO)??))?;
+            let (prepared, temp_ns) = prepared.map_err(|_| EIO)?;
+            let overlap_ns = started.ns();
+            self.install_prepared(id, Some(prepared?))?;
+            if std::env::var("RFF_OPEN_TRACE").as_deref() == Ok("1") {
+                let install_ns = started.ns() - overlap_ns;
+                eprintln!("open_ns {remote_ns} {temp_ns} {overlap_ns} {install_ns}");
+            }
         } else {
             if !self.rt.block_on(checks)? {
                 return Ok(false);
@@ -855,7 +867,7 @@ impl Workspace {
             && size <= MAX_READ as usize
             && matches!(
                 std::env::var("RFF_SYNC_TRACE").as_deref(),
-                Ok("retire" | "data" | "paired")
+                Ok("retire" | "data" | "paired" | "direct")
             )
         {
             self.unlink_confirmed(id, intent, tag.clone())?;
@@ -907,6 +919,7 @@ impl Workspace {
                         | "retire"
                         | "data"
                         | "paired"
+                        | "direct"
                 )
             {
                 let finish = started.ns();

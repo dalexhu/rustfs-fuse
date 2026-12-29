@@ -20,18 +20,21 @@ if not __debug__ or os.getuid() == 0:
 BASE = "/tmp/rustfs-fuse-v0.2.0-alpha.2-linux-x86_64/rustfs-fuse"
 
 
-def save_pair(op, size, rep, number, route):
+def save_pair(op, size, rep, number, route, storage=False):
     key = f"bench-{op}-{size}-{rep}"
     original = b"a" * (size - 1) + b"\n"
-    control = {"paired":"data","data":"retire","retire":"eager"}.get(os.environ["RFF_SYNC_TRACE"], "serial")
+    control = {"direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(os.environ["RFF_SYNC_TRACE"], "serial")
     order = list(permutations(("base", control, "w16")))[(rep + 3*number) % 6]
+    if storage:
+        order = ("disk","ram") if (rep+number)%2 else ("ram","disk")
     for variant in order:
         assert put(key, original) == 200
         mode = control if variant == control else os.environ["RFF_SYNC_TRACE"]
         env["RFF_SYNC_TRACE"] = mode
+        env["RFF_OPEN_TRACE"] = str(int(control == "paired"))
         with tempfile.TemporaryFile() as trace:
             binary = BASE if variant == "base" else "/client"
-            with session(binary=binary, stderr=trace) as (mnt, stage, proc):
+            with session(binary=binary, stderr=trace, stage_parent="/scratch" if storage and variant=="ram" else None) as (mnt, stage, proc):
                 time.sleep(.025)
                 events.seek(0, 2)
                 row = trial(mnt, stage, proc, op, size, rep, key, original)
@@ -39,6 +42,10 @@ def save_pair(op, size, rep, number, route):
                 trace.seek(0)
                 line, = [r.decode().split() for r in trace if r.startswith(b"sync_ns ")]
                 assert line[:2] == ["sync_ns", mode]
+                if control == "paired" and op != "byte":
+                    trace.seek(0)
+                    rec, = [r.split() for r in trace if r.startswith(b"open_ns ")]
+                    row["opening"] = dict(zip(("remote","temp","overlap","install"),map(int,rec[1:]),strict=True))
                 row["policy"] = mode
                 names = "sync read hash guards prepare intent put ack finish".split()
                 row["trace"] = dict(zip(names, map(int, line[2:]), strict=True))
@@ -147,11 +154,23 @@ def safety():
 
 if __name__ == "__main__":
     group = os.environ["W16_GROUP"]
-    if group == "safety":
+    if group == "storage":
+        assert os.environ["W16_MODE"] == "smoke" and os.environ["RFF_SYNC_TRACE"]=="direct"
+        route = os.environ["BENCH_ROUTE"]
+        assert route in ("A","proxy")
+        mounts = Path("/proc/self/mountinfo").read_text().splitlines()
+        assert any(" /scratch " in line and " - tmpfs " in line for line in mounts)
+        assert os.stat("/scratch").st_dev != os.stat(tempfile.gettempdir()).st_dev
+        cases = [("empty",MIB,2),("rewrite",4096,1)] if route=="A" else [("byte",4096,1)]
+        for op,size,n in cases+[("short",4096,2)]:
+            for i in range(33):
+                save_pair(op,size,i,n,route,storage=True)
+        print("PASS isolated storage comparison")
+    elif group == "safety":
         safety()
     else:
         assert group in ("byte", "empty", "short", "rewrite")
-        sizes = (4096, MIB) if os.environ["RFF_SYNC_TRACE"] in ("eager", "retire", "data", "paired") else (4096, MIB, LIMIT)
+        sizes = (4096, MIB) if os.environ["RFF_SYNC_TRACE"] in ("eager", "retire", "data", "paired", "direct") else (4096, MIB, LIMIT)
         for length in sizes:
             for i in range(1 if os.environ["W16_MODE"] == "smoke" else 33):
                 save_pair(group, length, i, int(os.environ["W16_ROUND"]), os.environ["BENCH_ROUTE"])

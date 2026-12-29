@@ -15,14 +15,14 @@ def change(a,b):
     return 100*(b/a-1)
 
 
-def compare(previous,current,retire=False,data=False,paired=False):
+def compare(previous,current,retire=False,data=False,paired=False,direct=False):
     control = "eager" if retire else "serial"
     interval = ("ack","finish") if retire else ("prepare","intent")
     label = "Ack + finish" if retire else "Prepare + intent"
-    if data or paired:
-        control = "data" if paired else "retire"
+    if data or paired or direct:
+        control = "paired" if direct else "data" if paired else "retire"
         interval, label = ("sync",), "Draft sync"
-    by_route = retire or data or paired
+    by_route = retire or data or paired or direct
     require(previous.keys() == current.keys(), "different test cells")
     print(f"|Route|Op|Round|Bytes|Old vs α2 %|New vs α2 %|{control.title()} vs α2 %|Open Δ %|{label} Δ %|Sync Δ %|Total Δ %|Status|")
     print("|---"*12+"|")

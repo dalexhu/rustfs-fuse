@@ -1,6 +1,6 @@
 # W17 · 原地改写的条件分块复制实验
 
-[English](README.md) · [规划](../v0.2.0-alpha.3.zh-CN.md) · [FUSE 基准](../w15/README.zh-CN.md) · [S3 条件写](../w08/README.zh-CN.md) · [FUSE 实验](client.zh-CN.md) · [智能提交](smart.zh-CN.md) · [合并复制范围](compact.zh-CN.md) · [批次检查点](wave.zh-CN.md) · [首次编辑日志](dsync.zh-CN.md) · [多轮稳定性](stability.zh-CN.md)
+[English](README.md) · [规划](../v0.2.0-alpha.3.zh-CN.md) · [FUSE 基准](../w15/README.zh-CN.md) · [S3 条件写](../w08/README.zh-CN.md) · [FUSE 实验](client.zh-CN.md) · [智能提交](smart.zh-CN.md) · [合并复制范围](compact.zh-CN.md) · [批次检查点](wave.zh-CN.md) · [首次编辑日志](dsync.zh-CN.md) · [多轮稳定性](stability.zh-CN.md) · [完整编辑周期](cycle.zh-CN.md)
 
 本实验检查 RustFS 1.1.0 能否通过七个条件范围复制和一个上传分块重建同一键，并拒绝过期源和覆盖新版本的提交。验证范围限于隔离的 S3 操作，Rust 客户端恢复、FUSE 保存耗时、物理磁盘成本和跨主机安全性均须单独验证。
 

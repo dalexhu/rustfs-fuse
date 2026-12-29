@@ -123,11 +123,27 @@ impl Prepared {
 
     pub(super) fn write(dir: &Path, id: u64, record: &Intent) -> Result<Self> {
         let temp = dir.join(format!("{id}.next"));
-        let mut file = private(&temp).map_err(local)?;
+        // O_DSYNC covers the bytes and length of the private journal.
+        // Keep the rename and directory barrier in install.
+        let direct = cfg!(feature = "lab-timing")
+            && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("direct");
+        let mut file = if direct {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_DSYNC)
+                .open(&temp)
+        } else {
+            private(&temp)
+        }
+        .map_err(local)?;
         let pending = Self { temp };
         file.write_all(&serde_json::to_vec(record).map_err(|_| EIO)?)
             .map_err(local)?;
-        file.sync_all().map_err(local)?;
+        if !direct {
+            file.sync_all().map_err(local)?;
+        }
         Ok(pending)
     }
 

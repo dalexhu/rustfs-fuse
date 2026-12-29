@@ -13,6 +13,7 @@ run, route, gateway, mode, number, *command = sys.argv[1:]
 assert re.fullmatch(r"rff-[0-9a-f]{16}", run)
 assert route in ("N1", "A", "proxy") and mode in ("full", "smoke")
 assert number in ("1", "2")
+cycle = os.getenv("FUSE_CYCLE") == "1"
 nodes = [gateway] if route == "N1" else [f"{run}-{i}" for i in range(1,5)]
 for n in nodes:
     assert sp.check_output(["docker","inspect","-f",'{{index .Config.Labels "rff.run"}}',n],text=True).strip() == run
@@ -33,14 +34,18 @@ def read(procs):
         signal(p, "sample")
     samples = []
     for p in procs:
-        values = {}
+        values = dict(rbytes=0,wbytes=0) if cycle else {}
         while (s := line(p)) != "END":
+            if cycle and "rbytes=" in s:
+                counters = dict(item.split("=") for item in s.split()[1:] if "=" in item)
+                for key in ("rbytes","wbytes"):
+                    values[key] += int(counters[key])
             if s.startswith("usage_usec "):
                 values["cpu_us"] = int(s.split()[1])
             if s.startswith("lo:" if route == "N1" else "eth0:"):
                 fields = s.split(":")[1].split()
                 values.update(rx=int(fields[0]), tx=int(fields[8]))
-        assert len(values) == 3, values.keys()
+        assert len(values) == (5 if cycle else 3), values.keys()
         samples.append(values)
     return samples
 
@@ -74,7 +79,8 @@ def delta_stages(before, after):
 def loop(monitors, worker):
     sweep = os.getenv("SERVER_SWEEP") == "1"
     count = 33 if mode == "full" else 1
-    total = (6 if sweep else 4)*count
+    assert not (cycle and sweep)
+    total = ((3 if mode=="full" else 2) if cycle else 6 if sweep else 4)*count
     for i in range(total):
         assert line(worker) == "ready"
         if i == 0:
@@ -108,5 +114,7 @@ with ExitStack() as stack:
         return p
 
     shell = "while read x; do cat /sys/fs/cgroup/cpu.stat /proc/net/dev; echo END; done"
+    if cycle:
+        shell = shell.replace("cpu.stat ", "cpu.stat /sys/fs/cgroup/io.stat ")
     monitors = [start(["docker","exec","-i",n,"sh","-ec",shell]) for n in nodes]
     loop(monitors, start(command))

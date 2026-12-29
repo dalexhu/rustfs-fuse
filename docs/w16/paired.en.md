@@ -1,6 +1,6 @@
 # W16 · Parallel draft and intent sync
 
-[中文](paired.zh-CN.md) · [Prior miss](data.en.md) · [Matched cells](paired-matched.md) · [Measurements](paired.md) · [Samples](paired.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52428473229)
+[中文](paired.zh-CN.md) · [Prior miss](data.en.md) · [Matched cells](paired-matched.md) · [Measurements](paired.md) · [Samples](paired.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52428473229) · [Open latency](direct.en.md)
 
 **46 of 48 cells passed on 2026-12-29 UTC. Hold the optimization.** The previous A round 1 rewrite of a 1 MiB file moved from +21.72% to −45.92% against each run's alpha.2. The new observation was 173.36 ms vs 320.58 ms. Same-run data also passed (−30.72%). This result alone cannot establish a durable fix.
 

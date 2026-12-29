@@ -1,6 +1,6 @@
 # W16 · 草稿和临时意图并行同步
 
-[English](paired.en.md) · [上轮回退](data.zh-CN.md) · [逐组对照](paired-matched.md) · [测量表](paired.md) · [样本](paired.jsonl.gz) · [原生验证](https://github.com/dalexhu/rustfs-fuse/actions/runs/52428473229)
+[English](paired.en.md) · [上轮回退](data.zh-CN.md) · [逐组对照](paired-matched.md) · [测量表](paired.md) · [样本](paired.jsonl.gz) · [原生验证](https://github.com/dalexhu/rustfs-fuse/actions/runs/52428473229) · [打开尾延迟](direct.zh-CN.md)
 
 **2026-12-29 UTC 复测 46/48 组达标，暂不采纳并行同步。** 上轮直连 A 第 1 轮 1 MiB 整体重写相对各次 alpha.2 从 +21.72% 变为 −45.92%，本次为 173.36 ms 对 320.58 ms。同次 data 也达标（−30.72%），单次结果无法证明该问题已稳定解决。
 
