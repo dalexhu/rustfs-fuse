@@ -5,7 +5,7 @@ on:
       suite:
         type: choice
         description: Validation suite
-        options: [baseline, bench, faults, candidate, published, w15, w16, w17, w17client, server, smart]
+        options: [baseline, bench, faults, candidate, published, w15, w16, w17, w17client, server, smart, sweep, compact, minimal, small]
         default: baseline
       digest:
         description: Reviewed alpha.2 SHA256 (published only)
@@ -24,25 +24,25 @@ jobs:
         with:
           persist-credentials: false
       - id: build17
-        if: (inputs.suite == 'w17client' || inputs.suite == 'smart')
+        if: (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal')
         run: |
           cargo build --locked --release --features lab-multipart --bin rustfs-fuse
           cp target/release/rustfs-fuse w17
           echo "sha=$(sha256sum w17 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: (inputs.suite == 'w17client' || inputs.suite == 'smart')
+        if: (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal')
         with:
           name: w17-binary
           path: w17
           if-no-files-found: error
       - id: build16
-        if: inputs.suite == 'w16'
+        if: (inputs.suite == 'w16' || inputs.suite == 'small')
         run: |
           cargo build --locked --release --features lab-timing --bin rustfs-fuse
           cp target/release/rustfs-fuse w16
           echo "sha=$(sha256sum w16 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: inputs.suite == 'w16'
+        if: (inputs.suite == 'w16' || inputs.suite == 'small')
         with:
           name: w16-binary
           path: w16
@@ -78,9 +78,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(inputs.suite == 'server' && '["server"]' || inputs.suite == 'w17' && '["w17"]' || (inputs.suite == 'w17client' || inputs.suite == 'smart') && '["w17client"]' || inputs.suite == 'w16' && '["w16"]' || inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
-        route: ${{ fromJSON((inputs.suite == 'server' || (inputs.suite == 'w17client' || inputs.suite == 'smart') || inputs.suite == 'w15' || inputs.suite == 'w16') && '["N1","A","proxy"]' || '["default"]') }}
-        group: ${{ fromJSON(inputs.suite == 'w16' && '["safety","empty","short","rewrite","byte"]' || inputs.suite == 'w15' && '["random","replace","spread","other"]' || '["default"]') }}
+        lane: ${{ fromJSON((inputs.suite == 'server' || inputs.suite == 'sweep') && '["server"]' || inputs.suite == 'w17' && '["w17"]' || (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal') && '["w17client"]' || (inputs.suite == 'w16' || inputs.suite == 'small') && '["w16"]' || inputs.suite == 'w15' && '["w15"]' || (inputs.suite == 'candidate' || inputs.suite == 'published') && '["writes","faults","bench"]' || '["legacy"]') }}
+        route: ${{ fromJSON(((inputs.suite == 'server' || inputs.suite == 'sweep') || (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal') || inputs.suite == 'w15' || (inputs.suite == 'w16' || inputs.suite == 'small')) && '["N1","A","proxy"]' || '["default"]') }}
+        group: ${{ fromJSON((inputs.suite == 'w16' || inputs.suite == 'small') && '["safety","empty","short","rewrite","byte"]' || inputs.suite == 'w15' && '["random","replace","spread","other"]' || '["default"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -115,8 +115,9 @@ jobs:
       - name: Prepare the W08 and W09 test image
         run: docker build --platform linux/amd64 -t local/rff-w89:dev - <lab/Dockerfile.validation
       - name: Measure RustFS containers
-        if: inputs.suite == 'server'
+        if: (inputs.suite == 'server' || inputs.suite == 'sweep')
         run: |
+          export SERVER_SWEEP=${{ inputs.suite == 'sweep' && '1' || '0' }}
           mkdir -p dist/counters
           bash lab/native.sh --host-only >dist/counters/host.txt
           echo "$GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $GITHUB_SHA" >>dist/counters/host.txt
@@ -127,7 +128,7 @@ jobs:
             SERVER_MODE=full SERVER_ROUND=$n bash lab/w17.sh "$layout" bench "$route" >dist/counters/$n.log
           done
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.suite == 'server'
+        if: always() && (inputs.suite == 'server' || inputs.suite == 'sweep')
         with:
           name: ${{ matrix.route }}
           path: dist/counters/
@@ -138,12 +139,12 @@ jobs:
           name: package
           path: dist/packages
       - uses: actions/download-artifact@v4
-        if: inputs.suite == 'w16'
+        if: (inputs.suite == 'w16' || inputs.suite == 'small')
         with:
           name: w16-binary
           path: dist/packages
       - uses: actions/download-artifact@v4
-        if: (inputs.suite == 'w17client' || inputs.suite == 'smart')
+        if: (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal')
         with:
           name: w17-binary
           path: dist/packages
@@ -177,7 +178,7 @@ jobs:
           done
           exit "$result"
       - name: Download reference archives
-        if: inputs.suite != 'w17' && inputs.suite != 'server'
+        if: inputs.suite != 'w17' && inputs.suite != 'server' && inputs.suite != 'sweep'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -188,24 +189,25 @@ jobs:
             gh release download "$tag" -R dalexhu/rustfs-fuse -p '*.tar.gz' -D dist/packages
           done
       - name: Exercise opt-in multipart copy
-        if: (inputs.suite == 'w17client' || inputs.suite == 'smart')
+        if: (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal')
         env:
-          W17_SMART: ${{ inputs.suite == 'smart' && '1' || '0' }}
+          W17_SMART: ${{ inputs.suite == 'minimal' && '3' || inputs.suite == 'compact' && '2' || inputs.suite == 'smart' && '1' || '0' }}
           W17_DIGEST: ${{ needs.package.outputs.w17 }}
         run: bash lab/w17_client.sh "${{ matrix.route }}"
       - uses: actions/upload-artifact@v4
-        if: always() && (inputs.suite == 'w17client' || inputs.suite == 'smart')
+        if: always() && (inputs.suite == 'w17client' || inputs.suite == 'smart' || inputs.suite == 'compact' || inputs.suite == 'minimal')
         with:
           name: ${{ matrix.route }}
           path: dist/w17client/${{ matrix.route }}/
           if-no-files-found: error
       - name: Compare truncating opens with alpha.2
-        if: inputs.suite == 'w16'
+        if: (inputs.suite == 'w16' || inputs.suite == 'small')
         env:
+          W16_POLICY: ${{ inputs.suite == 'small' && 'eager' || 'pipeline' }}
           W16_DIGEST: ${{ needs.package.outputs.w16 }}
         run: bash lab/w16.sh "${{ matrix.route }}" "${{ matrix.group }}" full
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.suite == 'w16'
+        if: always() && (inputs.suite == 'w16' || inputs.suite == 'small')
         with:
           name: ${{ matrix.route }}-${{ matrix.group }}
           path: dist/w16/${{ matrix.route }}-${{ matrix.group }}/
@@ -274,7 +276,7 @@ jobs:
           if-no-files-found: error
   compare-writes:
     needs: native
-    if: contains(fromJSON('["w16","w17client","server","smart"]'), inputs.suite)
+    if: contains(fromJSON('["w16","w17client","server","smart","compact","sweep","minimal","small"]'), inputs.suite)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -286,10 +288,15 @@ jobs:
       - name: Validate both rounds and enforce client p95 limits
         run: |
           args=()
-          if [[ "${{ inputs.suite }}" == w16 ]]; then
-            args=(--journal)
+          if [[ "${{ inputs.suite }}" == w16 || "${{ inputs.suite }}" == small ]]; then
+            args=(--pipeline)
+            if [[ "${{ inputs.suite }}" == small ]]; then args=(--small); fi
             check=lab/summarize_w16.py
             pack=dist/checked.jsonl.gz
+          elif [[ "${{ inputs.suite }}" == sweep || "${{ inputs.suite }}" == compact || "${{ inputs.suite }}" == minimal ]]; then
+            args=("${{ inputs.suite }}" --require-budget)
+            check=lab/sparse_cost.py
+            pack=dist/checked.jsonl
           elif [[ "${{ inputs.suite }}" == smart || "${{ inputs.suite }}" == server ]]; then
             args=("${{ inputs.suite }}" --require-budget)
             check=lab/commit_cost.py

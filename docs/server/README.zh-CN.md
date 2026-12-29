@@ -1,6 +1,6 @@
 # RustFS 1.1.0 · 修改一个字节的服务端成本
 
-[English](README.md) · [测量表](summary.md) · [样本](raw.jsonl) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52412012611) · [FUSE 策略](../w17/smart.zh-CN.md)
+[English](README.md) · [测量表](summary.md) · [样本](raw.jsonl) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52412012611) · [FUSE 策略](../w17/smart.zh-CN.md) · [并发和编码](sweep.zh-CN.md)
 
 **客户端节省上传流量，服务端可能付出更高代价。** 在同机四节点中，64 MiB 对象仅改一个 8 MiB 分块，复制方案的容器 CPU 总耗时中位数为条件 PUT 的 2.47–2.67 倍。节点发送量中位数从约 64 升至 109 MiB，接收量从约 128 降至 117 MiB。内部流量在发送端和接收端各计一次，两者相加会重复计算。此处无法推算磁盘写入量或跨地域流量。
 

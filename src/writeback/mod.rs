@@ -141,6 +141,20 @@ struct Snapshot {
     times: [u128; 3],
 }
 
+fn eager(size: u64) -> bool {
+    cfg!(feature = "lab-timing")
+        && size <= MAX_READ
+        && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("eager")
+}
+
+fn pipeline() -> bool {
+    cfg!(feature = "lab-timing")
+        && matches!(
+            std::env::var("RFF_SYNC_TRACE").as_deref(),
+            Ok("pipeline" | "eager")
+        )
+}
+
 fn snapshot(file: &File, size: usize) -> Result<Snapshot> {
     let start = Timer::start();
     file.sync_all().map_err(local)?;
@@ -308,25 +322,47 @@ impl Workspace {
         }
         self.capacity(id, n.size)?;
         // A conditional probe alone cannot authorize an empty stage.
-        let skip = self
-            .rt
-            .block_on(async {
-                let (plain, probe) = tokio::join!(
-                    self.store.plain_version(&n.key, tag, n.base_size),
-                    self.store.can_skip_body(&n.key, tag)
-                );
-                plain.and(probe)
-            })
-            .map_err(remote)?;
-        if !skip {
-            return Ok(false);
+        let checks = async {
+            let (plain, probe) = tokio::join!(
+                self.store.plain_version(&n.key, tag, n.base_size),
+                self.store.can_skip_body(&n.key, tag)
+            );
+            plain.and(probe).map_err(remote)
+        };
+        if eager(n.size) {
+            // Only the private .next can exist before both remote guards pass.
+            let intent = self.intent(id, None)?;
+            let dir = self.root.clone();
+            let (skip, prepared) = self.rt.block_on(async {
+                tokio::join!(
+                    checks,
+                    tokio::task::spawn_blocking(move || journal::Prepared::write(
+                        &dir, id, &intent
+                    ))
+                )
+            });
+            if !skip? {
+                return Ok(false);
+            }
+            self.install_prepared(id, Some(prepared.map_err(|_| EIO)??))?;
+        } else {
+            if !self.rt.block_on(checks)? {
+                return Ok(false);
+            }
+            self.install_empty_stage(id)?;
         }
-        self.install_empty_stage(id)?;
         Ok(true)
     }
     fn install_empty_stage(&mut self, id: u64) -> Result<()> {
+        self.install_prepared(id, None)
+    }
+    fn install_prepared(&mut self, id: u64, prepared: Option<journal::Prepared>) -> Result<()> {
         let file = self.create_stage(id)?;
-        if let Err(code) = self.begin(id) {
+        let result = match prepared {
+            Some(temp) => temp.install(&self.root, id),
+            None => self.begin(id),
+        };
+        if let Err(code) = result {
             drop(file);
             if fs::remove_file(self.disk(id)).is_err() {
                 self.cleanup_failed = true;
@@ -350,25 +386,66 @@ impl Workspace {
             return Ok(());
         }
         self.capacity(id, n.size)?;
-        self.plain(id)?;
+        // One bounded If-Match read may overlap read-only checks. Never create
+        // or expose a local stage until all remote conditions have passed.
+        let first = if eager(n.size)
+            && n.size > 0
+            && let Some(tag) = &n.tag
+        {
+            let (guard, read) = self.rt.block_on(async {
+                tokio::join!(
+                    self.store.plain_version(&n.key, tag, n.base_size),
+                    self.store.range(Range {
+                        key: n.key.clone(),
+                        if_match: tag.clone(),
+                        start: 0,
+                        end_inclusive: n.size - 1
+                    })
+                )
+            });
+            guard.map_err(remote)?;
+            let r = read.map_err(remote)?;
+            if r.content_range != Some(format!("bytes 0-{}/{}", n.size - 1, n.size))
+                || r.body.len() as u64 != n.size
+            {
+                return Err(ESTALE);
+            }
+            Some(r.body)
+        } else {
+            self.plain(id)?;
+            None
+        };
         let path = self.disk(id);
         let f = self.create_stage(id)?;
         let result = (|| {
-            for start in (0..n.size).step_by(MAX_READ as usize) {
-                let end = (start + MAX_READ).min(n.size) - 1;
-                let r = self
-                    .rt
-                    .block_on(self.store.range(Range {
+            if let Some(body) = first {
+                return f.write_all_at(&body, 0).map_err(local);
+            }
+            let width = if pipeline() { 4 } else { 1 };
+            for cursor in (0..n.size).step_by(width * MAX_READ as usize) {
+                let end = (cursor + width as u64 * MAX_READ).min(n.size);
+                let tag = n.tag.clone().ok_or(EIO)?;
+                let reads = (cursor..end).step_by(MAX_READ as usize).map(|start| {
+                    let last = (start + MAX_READ).min(end) - 1;
+                    let future = self.store.range(Range {
                         key: n.key.clone(),
-                        if_match: n.tag.clone().ok_or(EIO)?,
+                        if_match: tag.clone(),
                         start,
-                        end_inclusive: end,
-                    }))
-                    .map_err(remote)?;
-                if r.content_range != Some(format!("bytes {start}-{end}/{}", n.size)) {
-                    return Err(ESTALE);
+                        end_inclusive: last,
+                    });
+                    async move { (start, last, future.await) }
+                });
+                for (start, last, response) in
+                    self.rt.block_on(futures_util::future::join_all(reads))
+                {
+                    let r = response.map_err(remote)?;
+                    if r.content_range != Some(format!("bytes {start}-{last}/{}", n.size))
+                        || r.body.len() as u64 != last - start + 1
+                    {
+                        return Err(ESTALE);
+                    }
+                    f.write_all_at(&r.body, start).map_err(local)?;
                 }
-                f.write_all_at(&r.body, start).map_err(local)?;
             }
             Ok(())
         })();
@@ -486,10 +563,11 @@ impl Workspace {
         let f = n.staged()?;
         let size = n.size as usize;
         // The FUSE callback serializes edits. Only read-only guards may overlap
-        // the local snapshot. Keep the original order for rename and large files.
+        // the local snapshot. Rename stays serial in all timing modes.
+        let prepare = pipeline() && n.key == key;
         let overlap = cfg!(feature = "lab-timing")
             && n.key == key
-            && size <= MAX_READ as usize
+            && (prepare || size <= MAX_READ as usize)
             && !matches!(
                 std::env::var("RFF_SYNC_TRACE").as_deref(),
                 Ok("serial" | "journal")
@@ -523,7 +601,28 @@ impl Workspace {
             Ok(start.ns())
         };
         let started = Timer::start();
-        let (draft, guards_ns) = if overlap {
+        let mut pending = None;
+        let (draft, guards_ns) = if prepare {
+            let file = f.try_clone().map_err(local)?;
+            let dir = self.root.clone();
+            let mut staged = intent.clone();
+            let (result, remote_result) = self.rt.block_on(async {
+                tokio::join!(
+                    tokio::task::spawn_blocking(move || -> Result<_> {
+                        let mut draft = snapshot(&file, size)?;
+                        let hash = draft.digest.take().ok_or(EIO)?;
+                        let temp = journal::Prepared::sync(&dir, id, &mut staged, hash)?;
+                        Ok((draft, staged, temp))
+                    }),
+                    guards
+                )
+            });
+            let (draft, staged, temp) = result.map_err(|_| EIO)??;
+            let elapsed = remote_result.map_err(remote)?;
+            *intent = staged;
+            pending = Some(temp);
+            (draft, elapsed)
+        } else if overlap {
             let file = f.try_clone().map_err(local)?;
             let (local_result, remote_result) = self.rt.block_on(async {
                 tokio::join!(
@@ -546,9 +645,13 @@ impl Workspace {
         times.local = draft.times;
         let data = draft.bytes;
         // Outside the timing lab, hash only after the guards have passed.
-        let hash = draft.digest.unwrap_or_else(|| journal::digest(&data));
         let started = Timer::start();
-        self.sending(id, intent, hash, Phase::Sending)?;
+        if let Some(temp) = pending {
+            temp.install(&self.root, id)?;
+        } else {
+            let hash = draft.digest.unwrap_or_else(|| journal::digest(&data));
+            self.sending(id, intent, hash, Phase::Sending)?;
+        }
         times.intent = started.ns();
         #[cfg(feature = "lab-multipart")]
         let eligible = tag.is_some()
@@ -624,7 +727,10 @@ impl Workspace {
             if cfg!(feature = "lab-timing")
                 && times.put > 0
                 && let Ok(mode) = std::env::var("RFF_SYNC_TRACE")
-                && matches!(mode.as_str(), "serial" | "overlap" | "journal")
+                && matches!(
+                    mode.as_str(),
+                    "serial" | "overlap" | "journal" | "pipeline" | "eager"
+                )
             {
                 let finish = started.ns();
                 let [sync, read, hash] = times.local;

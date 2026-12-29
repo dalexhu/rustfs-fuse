@@ -1,6 +1,6 @@
 # W17 · 智能提交策略
 
-[English](smart.en.md) · [自适应调度](adaptive.zh-CN.md) · [服务端成本](../server/README.zh-CN.md) · [结果](smart.md) · [样本](smart.jsonl) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52412177954)
+[English](smart.en.md) · [自适应调度](adaptive.zh-CN.md) · [服务端成本](../server/README.zh-CN.md) · [结果](smart.md) · [样本](smart.jsonl) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52412177954) · [合并复制范围](compact.zh-CN.md)
 
 **周期性试探推高了尾延迟。** 初版每轮 30 次正式测量中，N1 复制 28 次，两条 D1 路径各复制 2 次。六组 p95 均落在第 16 或第 32 次强制切换上。直连 A 第一轮（+15.01%）和代理第二轮（+17.93%）超过相对 PUT 的 10% 预算。原生任务完成正确性检查，离线性能门槛退出码为 2。
 

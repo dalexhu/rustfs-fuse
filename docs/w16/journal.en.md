@@ -1,6 +1,6 @@
 # W16 · Local write journal
 
-[中文](journal.zh-CN.md) · [Prior overlap test](phases.en.md) · [Paired table](journal.md) · [Journal breakdown](journal-stages.md) · [Samples](journal.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52411665907)
+[中文](journal.zh-CN.md) · [Prior overlap test](phases.en.md) · [Paired table](journal.md) · [Journal breakdown](journal-stages.md) · [Samples](journal.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52411665907) · [Prepared intent and range reads](pipeline.en.md)
 
 **Retain explicit file sync.** Across 72 cells, the median paired change with O_SYNC was −1.61% for journal p95 (39 lower), +0.34% for fsync p95 and +1.45% for total p95. Journal p50 rose 0.84%. Against published alpha.2, nine cells exceeded +10% (N1 one, direct A three, proxy five). The serial control exceeded it in eight cells. Only four failures overlapped. All 7,128 saves, six safety runs and 30 cleanups passed validation. The final performance gate failed as expected from the downloaded results. Recomputed tables and decompressed records matched the runner.
 

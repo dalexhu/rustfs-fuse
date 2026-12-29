@@ -57,6 +57,19 @@ jobs:
             --commit 578eed598105c01492d958cfe82ae504946debf2 | diff - docs/w17/rolling.md
           python3 -B lab/commit_cost.py server docs/server/raw.jsonl --run 52412012611 \
             --commit 027d20343e045bd34c4c4c156a106a2a323be530 | diff - docs/server/summary.md
+          python3 -B lab/sparse_cost_test.py
+          python3 -B lab/summarize_w16.py docs/w16/pipeline.jsonl.gz --pipeline --report-only \
+            --run 52420830305 --commit 8a5f3ea60bf69358789a0289cc5bc4a89b537bfc | diff - docs/w16/pipeline.md
+          python3 -B lab/pipeline_check.py docs/w16/journal.jsonl.gz docs/w16/pipeline.jsonl.gz | diff - docs/w16/matched.md
+          python3 -B lab/sparse_cost.py sweep docs/server/sweep.jsonl --run 52421004431 \
+            --commit 9fd760c93912150e2be72f6804e070166f82144e | diff - docs/server/sweep.md
+          python3 -B lab/sparse_cost.py compact docs/w17/compact.jsonl --run 52421135802 \
+            --commit b88ae56994802305429a6d4c0f86c1581a5febca | diff - docs/w17/compact.md
+          python3 -B lab/sparse_cost.py minimal docs/w17/minimal.jsonl --run 52422635750 \
+            --commit 65ec81d3038276832d03288b0bb64beaeb9f990a | diff - docs/w17/minimal.md
+          python3 -B lab/summarize_w16.py docs/w16/small.jsonl.gz --small --report-only \
+            --run 52423526206 --commit fba266e5e60dec09ab2d462a129461e526192751 | diff - docs/w16/small.md
+          python3 -B lab/pipeline_check.py docs/w16/journal.jsonl.gz docs/w16/small.jsonl.gz --small | diff - docs/w16/small-matched.md
       - name: Check isolated lab features
         run: |
           cargo clippy --locked --offline --all-targets --all-features -- -D warnings

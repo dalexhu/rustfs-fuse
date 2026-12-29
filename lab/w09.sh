@@ -71,9 +71,9 @@ if [[ $suite == w17client ]]; then
     install -m755 /pkg/w17 /client
   '
   script=w17_client.py
-  if [[ ${W17_SMART:-} == 1 ]]; then script=w17_smart.py; fi
+  if [[ ${W17_SMART:-} =~ ^[123]$ ]]; then script=w17_smart.py; fi
   docker exec -u tester -e RFF_VERIFY_ALL=0 -e RUSTFS_FUSE_LAB_COPY=w17-adaptive -e W17_MODE -e W17_DIGEST \
-    -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" timeout 2100 python3 -Bu /lab/"$script"
+    -e W17_SMART -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" timeout 2100 python3 -Bu /lab/"$script"
 elif [[ $suite == w16 ]]; then
   [[ $version == 0.2.0-alpha.2 && $W16_DIGEST =~ ^[a-f0-9]{64}$ ]]
   docker exec -u 0 -e W16_DIGEST "$worker" sh -ec '
@@ -81,7 +81,7 @@ elif [[ $suite == w16 ]]; then
     rm /client
     install -m755 /pkg/w16 /client
   '
-  docker exec -u tester -e RFF_VERIFY_ALL=0 -e RFF_SYNC_TRACE=journal -e W16_GROUP -e W16_DIGEST -e W16_MODE -e W16_ROUND \
+  docker exec -u tester -e RFF_VERIFY_ALL=0 -e RFF_SYNC_TRACE="${W16_POLICY:-pipeline}" -e W16_GROUP -e W16_DIGEST -e W16_MODE -e W16_ROUND \
     -e BENCH_ROUTE="$route" "$worker" timeout 2100 python3 -Bu /lab/w16.py
 elif [[ $suite == faults ]]; then
   source ./w10_control.sh

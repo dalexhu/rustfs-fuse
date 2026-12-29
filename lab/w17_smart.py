@@ -9,8 +9,12 @@ from w17_client import (PART, bucket, check_pending, collect, env, events, put,
                         read, session, status, client)
 
 
-def safety():
-    """Exercise the second (copy) decision after one successful whole PUT."""
+def compact_mode():
+    return "w17-minimal" if os.getenv("W17_SMART") == "3" else "w17-compact"
+
+
+def safety(compact=False):
+    """Exercise a failed copy on both smart and compact paths."""
     import errno
     from http.server import HTTPServer
     from pathlib import Path
@@ -20,7 +24,7 @@ def safety():
     from w16 import export
     from w17_client import Lost
 
-    rust_editor.env["RUSTFS_FUSE_LAB_COPY"] = "w17-smart"
+    rust_editor.env["RUSTFS_FUSE_LAB_COPY"] = compact_mode() if compact else "w17-smart"
     with HTTPServer(("127.0.0.1", 9091), Lost) as server:
         server.calls = 0
         thread = Thread(target=server.serve_forever, daemon=True)
@@ -28,14 +32,19 @@ def safety():
         try:
             for key, code in (("conflict", errno.ESTALE), ("lost", errno.EIO)):
                 original = bytes(4*PART)
+                if compact:
+                    original = b"A"+original[1:]
                 assert put(key, original) == 200
                 with TemporaryDirectory() as tmp:
                     mount, stage = Path(tmp)/"mnt", Path(tmp)/"stage"
                     mount.mkdir()
                     with rust_editor.session(mount, stage, dirty=True, observer=9080, quota=64):
                         fd = os.open(mount/key, os.O_RDWR)
-                        assert os.write(fd, b"A") == 1
-                        os.fsync(fd)
+                        if compact:
+                            os.lseek(fd, 1, os.SEEK_SET)
+                        else:
+                            assert os.write(fd, b"A") == 1
+                            os.fsync(fd)
                         assert os.write(fd, b"B") == 1
                         rust_editor.fails(code, lambda: os.fsync(fd))
                         rust_editor.fails(code, lambda: os.close(fd))
@@ -46,7 +55,7 @@ def safety():
                     export(stage, draft)
                     assert read(key) == (draft if key == "lost" else b"A"+original[1:])
                     check_pending()
-                    print("PASS smart", key)
+                    print("PASS compact" if compact else "PASS smart", key)
             assert server.calls == 1 and server.code == 200
         finally:
             server.shutdown()
@@ -84,9 +93,45 @@ def coverage():
     print("PASS smart size, coverage, resize and clean sync")
 
 
-def bench():
+def compact_edges():
+    """Test writes outside the aligned benchmark, including the last short part."""
+    env["RUSTFS_FUSE_LAB_COPY"] = compact_mode()
+    key = "edges"
+    model = bytearray(4*PART+123)
+    assert put(key, bytes(model)) == 200
+    with session() as (mnt, _, _):
+        with (mnt/key).open("r+b", buffering=0) as f:
+            # The last two cases must use the original 8 MiB mask.
+            cases = [([PART-1], 5<<20), ([4*PART+122], 123),
+                     ([PART+1, PART+4000], 5<<20), ([0, PART-2], PART),
+                     ([2*PART-1, 2*PART], 2*PART)]
+            for index, (offsets, upload) in enumerate(cases):
+                events.seek(0, 2)
+                for offset in offsets:
+                    model[offset] = index+1
+                    assert os.pwrite(f.fileno(), bytes([index+1]), offset) == 1
+                os.fsync(f.fileno())
+                os.fsync(f.fileno())
+                traffic = collect()
+                assert traffic["upload"] == upload and traffic["copied"] == len(model)-upload, traffic
+                assert read(key) == model
+                check_pending()
+            events.seek(0, 2)
+            f.truncate(3*PART)
+            os.fsync(f.fileno())
+            traffic = collect()
+            assert traffic["upload"] == 3*PART and not traffic["copied"]
+            assert read(key) == model[:3*PART]
+            check_pending()
+    assert status(client.delete_object, Key=key) == 204
+    print("PASS compact shifted, tail, disjoint, boundary, resize and clean sync")
+
+
+def bench(compact=False):
     number = int(os.environ["W17_ROUND"])
-    variants = ("put", "parallel", "smart")
+    variants = ("put", "parallel", "compact" if compact else "smart")
+    if os.getenv("W17_SMART") == "3":
+        variants = ("put","compact","minimal")
     traces = {}
     handles = {}
     model = bytearray(8*PART)
@@ -112,9 +157,11 @@ def bench():
                 end = monotonic_ns()
                 traffic = collect()
                 copied = traffic["copied"]
-                assert traffic["download"] == 0 and copied in (0, 7*PART), traffic
+                assert traffic["download"] == 0 and copied in (0, 7*PART, 59<<20), traffic
                 assert traffic["upload"] == len(model)-copied
-                if key == "smart":
+                if key in ("compact","minimal"):
+                    assert copied == 59<<20, traffic
+                elif key == "smart":
                     trace = traces[key]
                     lines = os.pread(trace.fileno(), 65536, cursor)
                     cursor += len(lines)
@@ -131,11 +178,15 @@ def bench():
                                       sync_ns=end-sync, **traffic)))
     for key in variants:
         assert status(client.delete_object, Key=key) == 204
-    print("PASS persistent smart")
+    print("PASS persistent", variants[-1])
 
 
 if __name__ == "__main__":
+    compact = os.getenv("W17_SMART") in ("2","3")
     if os.environ["W17_MODE"] == "smoke":
-        safety()
-        coverage()
-    bench()
+        safety(compact)
+        if compact:
+            compact_edges()
+        else:
+            coverage()
+    bench(compact)

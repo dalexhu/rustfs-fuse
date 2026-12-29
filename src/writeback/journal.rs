@@ -19,7 +19,7 @@ pub(super) enum Phase {
     Cleanup,
     Deleting,
 }
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Intent {
     version: u8,
@@ -89,6 +89,43 @@ fn persist_with(dir: &Path, id: u64, record: &Intent, sync_write: bool) -> io::R
     }
     result
 }
+// The guard future may reject the edit. Never install Sending until it succeeds.
+pub(super) struct Prepared {
+    temp: PathBuf,
+}
+
+impl Prepared {
+    pub(super) fn sync(dir: &Path, id: u64, record: &mut Intent, hash: String) -> Result<Self> {
+        record.phase = Phase::Sending;
+        record.sha256 = Some(hash);
+        Self::write(dir, id, record)
+    }
+
+    pub(super) fn write(dir: &Path, id: u64, record: &Intent) -> Result<Self> {
+        let temp = dir.join(format!("{id}.next"));
+        let mut file = private(&temp).map_err(local)?;
+        let pending = Self { temp };
+        file.write_all(&serde_json::to_vec(record).map_err(|_| EIO)?)
+            .map_err(local)?;
+        file.sync_all().map_err(local)?;
+        Ok(pending)
+    }
+
+    pub(super) fn install(mut self, dir: &Path, id: u64) -> Result<()> {
+        fs::rename(&self.temp, dir.join(format!("{id}.json"))).map_err(local)?;
+        self.temp.clear();
+        sync_dir(dir).map_err(local)
+    }
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        if !self.temp.as_os_str().is_empty() {
+            let _ = fs::remove_file(&self.temp);
+        }
+    }
+}
+
 impl Workspace {
     pub(super) fn intent(&self, id: u64, target: Option<&str>) -> Result<Intent> {
         let n = self.node(id)?;
@@ -350,6 +387,29 @@ pub async fn recover(root: PathBuf, out: PathBuf, store: Option<S3Store>) -> io:
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn abandoned_preparation_keeps_editing_record() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let mut value = record();
+        persist(dir, 7, &value).unwrap();
+        let old = fs::read(dir.join("7.json")).unwrap();
+        let pending = Prepared::sync(dir, 7, &mut value, digest(b"x")).unwrap();
+        assert!(Prepared::sync(dir, 7, &mut value, digest(b"x")).is_err());
+        assert!(dir.join("7.next").exists());
+        drop(pending);
+        assert!(!dir.join("7.next").exists());
+        assert_eq!(fs::read(dir.join("7.json")).unwrap(), old);
+        Prepared::sync(dir, 7, &mut value, digest(b"x"))
+            .unwrap()
+            .install(dir, 7)
+            .unwrap();
+        assert_eq!(
+            fs::read(dir.join("7.json")).unwrap(),
+            serde_json::to_vec(&value).unwrap()
+        );
+    }
+
     fn record() -> Intent {
         Intent {
             version: 1,

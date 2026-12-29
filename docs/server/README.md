@@ -1,6 +1,6 @@
 # RustFS 1.1.0 · Cost of a one-byte edit
 
-[中文](README.zh-CN.md) · [Measurements](summary.md) · [Samples](raw.jsonl) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52412012611) · [FUSE policy](../w17/smart.en.md)
+[中文](README.zh-CN.md) · [Measurements](summary.md) · [Samples](raw.jsonl) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52412012611) · [FUSE policy](../w17/smart.en.md) · [Concurrency and encoding](sweep.en.md)
 
 **Saving client bandwidth can increase server work.** With four nodes on one host, replacing one dirty 8 MiB part of a 64 MiB object took 2.47–2.67 times the median aggregate container CPU of a conditional PUT. Median node TX rose from about 64 to 109 MiB, even as node RX dropped from about 128 to 117 MiB. Each direction counts internal traffic at its respective endpoint. Adding the two would double-count inter-node transfers. Do not infer disk or WAN bytes from these counters.
 

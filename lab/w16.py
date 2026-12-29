@@ -26,7 +26,7 @@ def save_pair(op, size, rep, number, route):
     order = list(permutations(("base", "serial", "w16")))[(rep + 3*number) % 6]
     for variant in order:
         assert put(key, original) == 200
-        mode = "serial" if variant == "serial" else "journal"
+        mode = "serial" if variant == "serial" else os.environ["RFF_SYNC_TRACE"]
         env["RFF_SYNC_TRACE"] = mode
         with tempfile.TemporaryFile() as trace:
             binary = BASE if variant == "base" else "/client"
@@ -150,6 +150,7 @@ if __name__ == "__main__":
         safety()
     else:
         assert group in ("byte", "empty", "short", "rewrite")
-        for length in (4096, MIB, LIMIT):
+        sizes = (4096, MIB) if os.environ["RFF_SYNC_TRACE"] == "eager" else (4096, MIB, LIMIT)
+        for length in sizes:
             for i in range(1 if os.environ["W16_MODE"] == "smoke" else 33):
                 save_pair(group, length, i, int(os.environ["W16_ROUND"]), os.environ["BENCH_ROUTE"])

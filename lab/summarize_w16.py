@@ -118,13 +118,14 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
         fields += " trace"
         if journal:
             fields += " policy"
-            require(row.get("policy") == ("serial" if variant == "serial" else "journal"),
+            mode = journal if isinstance(journal, str) else "journal"
+            require(row.get("policy") == ("serial" if variant == "serial" else mode),
                     "unexpected journal mode")
         t = row["trace"]
         require(set(t) == set(TRACE) and all(type(x) is int and x >= 0 for x in t.values()),
                 "invalid sync trace")
         local = t["sync"] + t["read"] + t["hash"]
-        lower = (local + t["guards"] if journal or variant == "serial" or row["verified"] > MIB
+        lower = (local + t["guards"] if variant == "serial" or (journal not in ("pipeline","eager") and (journal or row["verified"] > MIB))
                  else max(local, t["guards"]))
         require(t["prepare"] >= lower and min(t["put"], t["guards"], t["intent"], t["ack"], t["finish"]) > 0
                 and sum(t[k] for k in TRACE[4:]) <= row["ns"]["sync"], "inconsistent phase timings")
@@ -159,6 +160,7 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
 
 
 def matrix(records, phases=False, journal=False):
+    sizes = SIZES[:2] if journal == "eager" else SIZES
     phases = phases or journal
     variants = ("base", "serial", "w16") if phases else VARIANTS
     pending = {(r, op, n) for r in ROUTES for op in (*OPS, "safety") for n in (1, 2)}
@@ -183,9 +185,9 @@ def matrix(records, phases=False, journal=False):
         if op == "safety":
             require(m["samples"] == SAFETY, "incomplete safety checks")
             continue
-        require(len(m["samples"]) == len(SIZES)*33*len(variants), "incomplete sample count")
+        require(len(m["samples"]) == len(sizes)*33*len(variants), "incomplete sample count")
         rows = iter(m["samples"])
-        for size in SIZES:
+        for size in sizes:
             measured = {v: [] for v in variants}
             for rep in range(33):
                 order = (list(permutations(variants))[(rep+3*number) % 6] if phases else
@@ -262,15 +264,18 @@ def main():
     cli.add_argument("--commit", help="expected test commit")
     cli.add_argument("--pack", type=Path, help="write validated, sanitized trial data to a new file")
     cli.add_argument("--report-only", action="store_true", help="report p95 violations without exit 2")
-    cli.add_argument("--phases", action="store_true")
-    cli.add_argument("--journal", action="store_true")
+    modes = cli.add_mutually_exclusive_group()
+    modes.add_argument("--phases", action="store_true")
+    modes.add_argument("--journal", action="store_true")
+    modes.add_argument("--pipeline", action="store_true")
+    modes.add_argument("--small", action="store_true")
     args = cli.parse_args()
     if args.source.is_dir():
         records = list(extract(args.source))
     else:
         with gzip.open(args.source, "rt") as f:
             records = [parse(line) for line in f]
-    cells = matrix(records, args.phases, args.journal)
+    cells = matrix(records, args.phases, "eager" if args.small else "pipeline" if args.pipeline else args.journal)
     require(not args.run or records[0]["workflow"] == args.run, "unexpected run")
     require(not args.commit or records[0]["commit"] == args.commit, "unexpected commit")
     if args.pack:

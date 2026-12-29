@@ -1,6 +1,6 @@
 # W17 · Selecting a commit path
 
-[中文](smart.zh-CN.md) · [Adaptive scheduling](adaptive.en.md) · [Server cost](../server/README.md) · [Results](smart.md) · [Samples](smart.jsonl) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52412177954)
+[中文](smart.zh-CN.md) · [Adaptive scheduling](adaptive.en.md) · [Server cost](../server/README.md) · [Results](smart.md) · [Samples](smart.jsonl) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52412177954) · [Compact ranges](compact.en.md)
 
 **Periodic probes hurt tail latency.** The first run selected copy for 28 of 30 measured N1 edits per round and two of 30 on each D1 route. In all six cells the p95 observation was a forced switch on save 16 or 32. A round 1 (+15.01%) and proxy round 2 (+17.93%) exceeded the 10% budget against PUT. Native jobs checked correctness. The offline gate returned 2.
 

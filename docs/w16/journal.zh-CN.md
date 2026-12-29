@@ -1,6 +1,6 @@
 # W16 · 本地写入日志
 
-[English](journal.en.md) · [上轮并行准备](phases.zh-CN.md) · [配对表](journal.md) · [日志分解](journal-stages.md) · [样本](journal.jsonl.gz) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52411665907)
+[English](journal.en.md) · [上轮并行准备](phases.zh-CN.md) · [配对表](journal.md) · [日志分解](journal-stages.md) · [样本](journal.jsonl.gz) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52411665907) · [预写意图与并发读取](pipeline.zh-CN.md)
 
 **保留显式文件同步。** 72 组的配对变化中位数显示，O_SYNC 的日志阶段 p95 下降 1.61%（39 组下降），fsync p95 上升 0.34%，总耗时 p95 上升 1.45%。日志 p50 上升 0.84%。相对已发布的 alpha.2，9 组超过 10% 预算（N1 一组、直连 A 三组、代理五组），串行对照超标 8 组，重叠仅 4 组。7,128 次保存、6 轮安全验证、30 次环境清理均通过检查。最终性能门槛失败。本地复算表格和解压后的样本与运行器产物一致。
 

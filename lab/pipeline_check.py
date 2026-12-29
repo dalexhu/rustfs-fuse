@@ -1,0 +1,59 @@
+"""Track exact prior budget misses and flag new misses across the full matrix."""
+import argparse
+import gzip
+from statistics import median
+
+from summarize_w16 import evaluate, matrix, parse, p95, require
+
+
+def load(path, mode):
+    with gzip.open(path, "rt") as f:
+        return {tuple(key):group for *key,group in matrix([parse(l) for l in f],journal=mode)}
+
+
+def change(a,b):
+    return 100*(b/a-1)
+
+
+def compare(previous,current):
+    require(previous.keys() == current.keys(), "different test cells")
+    print("|Route|Op|Round|Bytes|Old vs α2 %|New vs α2 %|Serial vs α2 %|Open Δ %|Prepare + intent Δ %|Sync Δ %|Total Δ %|Status|")
+    print("|---"*12+"|")
+    counts = dict(clear=0, persistent=0, new=0, pass_both=0)
+    groups = {}
+    for key, pair in current.items():
+        old, prior, was_ok = evaluate(previous[key])
+        base, candidate, ok = evaluate(pair)
+        name = ("pass_both" if ok else "new") if was_ok else ("clear" if ok else "persistent")
+        counts[name] += 1
+        def times(variant):
+            rows = pair[variant]
+            def phase(k):
+                return p95([r["ns"][k] for r in rows])
+            # Intent sync moves inside prepare. Compare the entire interval.
+            pre = p95([r["trace"]["prepare"]+r["trace"]["intent"] for r in rows])
+            return phase("open"), pre, phase("sync"), phase("total")
+        ctrl = times("serial")
+        delta = [change(a,b) for a,b in zip(ctrl,times("w16"))]
+        groups.setdefault(key[1],[]).append(delta)
+        if name != "pass_both":
+            cols = [change(old,prior),change(base,candidate),change(base,ctrl[-1]),*delta]
+            print("|"+"|".join(map(str,key))+"|"+"|".join(f"{x:+.2f}" for x in cols)+f"|{name}|")
+    print("\n"+" · ".join(f"{k} {v}" for k,v in counts.items()))
+    print("\n|Op|Cells|Open Δ %|Prepare + intent Δ %|Sync Δ %|Total Δ %|")
+    print("|---"*6+"|")
+    for op,rows in [*groups.items(),("All",sum(groups.values(),[]))]:
+        print(f"|{op}|{len(rows)}|"+"|".join(f"{median(c):+.2f}" for c in zip(*rows))+"|")
+    return counts
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument("previous")
+    cli.add_argument("current")
+    cli.add_argument("--small", action="store_true")
+    args = cli.parse_args()
+    previous = load(args.previous, True)
+    if args.small:
+        previous = {k:v for k,v in previous.items() if k[-1] <= 1 << 20}
+    compare(previous, load(args.current, "eager" if args.small else "pipeline"))

@@ -7,11 +7,13 @@ use serde::{Deserialize, Serialize};
 pub(crate) const PART: usize = 8 << 20;
 
 #[derive(Default, Clone, Copy)]
-pub(crate) struct Changes(u8);
+pub(crate) struct Changes(u8, Option<(usize, usize)>);
 
 impl Changes {
     pub(crate) fn mark(&mut self, start: usize, len: usize) {
         if len != 0 {
+            let (lo, hi) = self.1.unwrap_or((start, start + len));
+            self.1 = Some((lo.min(start), hi.max(start + len)));
             for index in start / PART..=(start + len - 1) / PART {
                 self.0 |= 1 << index;
             }
@@ -19,6 +21,45 @@ impl Changes {
     }
     pub(crate) fn invalidate(&mut self) {
         self.0 = u8::MAX;
+    }
+    // Keep the original dirty mask for recovery. Only reuse source bytes
+    // outside the complete interval of every accepted write.
+    fn ranges(self, size: usize, compact: bool, minimal: bool) -> Vec<(usize, usize, bool)> {
+        const WINDOW: usize = 5 << 20;
+        let max_copy = if minimal { 64 << 20 } else { 24 << 20 };
+        let mut ranges = Vec::new();
+        if compact
+            && size >= 4 * PART
+            && self.0.count_ones() == 1
+            && let Some((lo, hi)) = self.1
+        {
+            let grid = lo / PART * PART;
+            let start = if hi > grid + WINDOW {
+                (hi - WINDOW).max(WINDOW)
+            } else {
+                grid
+            };
+            let end = (start + WINDOW).min(size);
+            if start <= lo && hi <= end {
+                let clean = |a: usize, b: usize| {
+                    let count = (b - a).div_ceil(max_copy);
+                    (0..count).map(move |i| {
+                        (
+                            a + (b - a) * i / count,
+                            a + (b - a) * (i + 1) / count,
+                            false,
+                        )
+                    })
+                };
+                ranges.extend(clean(0, start));
+                ranges.push((start, end, true));
+                ranges.extend(clean(end, size));
+                return ranges;
+            }
+        }
+        (0..size.div_ceil(PART))
+            .map(|i| (i * PART, ((i + 1) * PART).min(size), self.0 & (1 << i) != 0))
+            .collect()
     }
     pub(crate) fn eligible(self, size: usize) -> bool {
         let count = size.div_ceil(PART);
@@ -43,6 +84,8 @@ pub(crate) struct Progress {
     upload_id: Option<String>,
     parts: Vec<String>,
     dirty_mask: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ranges: Option<Vec<(usize, usize, bool)>>,
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -128,12 +171,12 @@ impl History {
 #[test]
 fn policy_bounds_and_latency_shift() {
     let mut policy = Policy::default();
-    assert!(policy.choose(3 * PART, Changes(1)).is_none());
-    assert!(policy.choose(4 * PART, Changes(3)).is_none());
-    assert!(policy.choose(4 * PART + 1, Changes(17)).is_none());
-    assert!(policy.choose(6 * PART + 1, Changes(65)).is_some());
+    assert!(policy.choose(3 * PART, Changes(1, None)).is_none());
+    assert!(policy.choose(4 * PART, Changes(3, None)).is_none());
+    assert!(policy.choose(4 * PART + 1, Changes(17, None)).is_none());
+    assert!(policy.choose(6 * PART + 1, Changes(65, None)).is_some());
     for i in 0..6 {
-        let d = policy.choose(8 * PART, Changes(1)).unwrap();
+        let d = policy.choose(8 * PART, Changes(1, None)).unwrap();
         assert_eq!(d.copy, i % 2 == 1);
         policy
             .0
@@ -141,7 +184,7 @@ fn policy_bounds_and_latency_shift() {
             .or_default()
             .record(d.copy, if d.copy { 95 } else { 100 });
     }
-    assert!(!policy.choose(8 * PART, Changes(1)).unwrap().copy);
+    assert!(!policy.choose(8 * PART, Changes(1, None)).unwrap().copy);
     let h = policy.0.get_mut(&(8, 1)).unwrap();
     for _ in 0..10 {
         h.record(false, 100);
@@ -307,7 +350,12 @@ impl S3Store {
             && self.bucket.starts_with("rff-")
             && matches!(
                 std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref(),
-                Ok("w17" | "w17-parallel" | "w17-adaptive" | "w17-smart")
+                Ok("w17"
+                    | "w17-parallel"
+                    | "w17-adaptive"
+                    | "w17-smart"
+                    | "w17-compact"
+                    | "w17-minimal")
             )
             && !key.is_empty()
             && key
@@ -326,7 +374,12 @@ impl S3Store {
         if !self.lab_copy_enabled(key) || !strong_tag(base) || !changes.eligible(bytes.len()) {
             return Err(StoreError::InvalidResponse);
         }
+        let mode = std::env::var("RUSTFS_FUSE_LAB_COPY");
+        let minimal = mode.as_deref() == Ok("w17-minimal");
+        let compact = minimal || mode.as_deref() == Ok("w17-compact");
+        let ranges = changes.ranges(bytes.len(), compact, minimal);
         let mut state = Progress {
+            ranges: compact.then(|| ranges.clone()),
             step: Step::Starting,
             upload_id: None,
             parts: vec![],
@@ -353,17 +406,21 @@ impl S3Store {
             let mut completed = Vec::new();
             let schedule = match std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() {
                 Ok("w17-adaptive") => Schedule::Adaptive(changes.0),
-                Ok("w17-parallel" | "w17-smart") => Schedule::Fixed(4),
+                Ok("w17-parallel" | "w17-smart" | "w17-compact" | "w17-minimal") => {
+                    Schedule::Fixed(4)
+                }
                 _ => Schedule::Fixed(1),
             };
             let uid = &uid;
+            let ranges = &ranges;
             send_batches(
-                bytes.len().div_ceil(PART),
+                ranges.len(),
                 schedule,
                 |i| async move {
-                    let chunk = &bytes[i * PART..bytes.len().min((i + 1) * PART)];
+                    let (start, stop, upload) = ranges[i];
+                    let chunk = &bytes[start..stop];
                     let number = (i + 1) as i32;
-                    let etag = if changes.0 & (1 << i) != 0 {
+                    let etag = if upload {
                         valid(
                             self.client
                                 .upload_part()
@@ -378,7 +435,6 @@ impl S3Store {
                                 .e_tag,
                         )?
                     } else {
-                        let start = i * PART;
                         let end = start + chunk.len() - 1;
                         valid(
                             self.client
@@ -612,6 +668,39 @@ mod tests {
                 assert!(peak.get() <= if failure == "dirty" { 5 } else { 6 });
                 if failure == "none" {
                     assert!(peak.get() > 4);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_ranges_preserve_all_changes() {
+        for size in [4 * PART, 5 * PART + 1, 8 * PART] {
+            for pos in [0, (5 << 20) - 1, 5 << 20, PART - 1, PART, size - 1] {
+                let mut changes = Changes::default();
+                changes.mark(pos, 1);
+                let plan = changes.ranges(size, true, false);
+                let uploaded: usize = plan.iter().filter(|x| x.2).map(|x| x.1 - x.0).sum();
+                assert!(uploaded <= 5 << 20);
+                let minimal = changes.ranges(size, true, true);
+                assert!(minimal.len() <= 3);
+                assert_eq!(minimal.iter().find(|x| x.2), plan.iter().find(|x| x.2));
+                assert_eq!(minimal.iter().map(|x| x.1 - x.0).sum::<usize>(), size);
+                let mut touched = vec![pos];
+                for extra in [pos, 0, size - 1] {
+                    touched.push(extra);
+                    changes.mark(extra, 1);
+                    let plan = changes.ranges(size, true, false);
+                    let mut next = 0;
+                    for &(lo, hi, upload) in &plan {
+                        assert_eq!(next, lo);
+                        assert!(hi > lo && hi <= size && (hi == size || hi - lo >= 5 << 20));
+                        if !upload {
+                            assert!(touched.iter().all(|i| !(lo..hi).contains(i)));
+                        }
+                        next = hi;
+                    }
+                    assert_eq!(next, size);
                 }
             }
         }
