@@ -1,6 +1,6 @@
 # W17 · 重新打开、编辑、同步和关闭
 
-[English](cycle.en.md) · [持久描述符实验](stability.zh-CN.md) · [分阶段结果](cycle.md) · [服务端及故障矩阵](cycle-cost.md) · [样本](cycle.jsonl) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52437423036)
+[English](cycle.en.md) · [持久描述符实验](stability.zh-CN.md) · [分阶段结果](cycle.md) · [服务端及故障矩阵](cycle-cost.md) · [样本](cycle.jsonl) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52437423036) · [合并读取与残留清理](bulk.zh-CN.md)
 
 **5/6 组达标，继续仅供实验。** 594 次完整保存含 54 次预热。D1 四组相对 alpha.2 的总 p95 变化为 −1.97% 至 +4.07%。代理路径第 29 位保存中打开占约 64%，每次仍须下载整个对象。N1 第一轮为 560.41 ms，比 alpha.2 慢 10.22%，比同构建 PUT 慢 10.89%。对比两策略各自的第 29 位，fsync 为 392.13 和 348.53 ms。第二轮相对 PUT 快 6.32%，无法确认稳定收益。
 

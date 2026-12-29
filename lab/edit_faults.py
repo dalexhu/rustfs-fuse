@@ -128,7 +128,20 @@ def exercise(server, step, fault):
         if leftover:
             item, = uploads
             assert item["Key"]==key and item["UploadId"]==progress["upload_id"]
-            assert status(client.abort_multipart_upload,Key=key,UploadId=item["UploadId"])==204
+            from orphan import from_export
+            inode = int(next(stage.glob("*.json")).stem)
+            args_cleanup = client, bucket, key, stage, stage.parent/"out", inode
+            # A different upload for the same object must survive reconciliation.
+            other = client.create_multipart_upload(Bucket=bucket,Key=key)["UploadId"]
+            assert other != item["UploadId"]
+            assert from_export(*args_cleanup) == "pending"
+            assert from_export(*args_cleanup,apply=True) == "cleared"
+            assert from_export(*args_cleanup,apply=True) == "absent"
+            remaining = client.list_multipart_uploads(Bucket=bucket)
+            assert not remaining.get("IsTruncated")
+            assert [(u["Key"],u["UploadId"]) for u in remaining["Uploads"]]==[(key,other)]
+            assert status(client.abort_multipart_upload,Key=key,UploadId=other)==204
+            assert read(key)==original
         check_pending()
         assert status(client.delete_object,Key=key)==204
         print("PASS fault",step,fault,code,expected,outcome,int(leftover),flush=True)
@@ -140,6 +153,8 @@ if __name__=="__main__":
     from w17_smart import compact_edges
     os.environ["W17_SMART"]="5"
     compact_edges()
+    if os.getenv("W17_SMART_ORIG")=="7":
+        env["RFF_BATCH_READ"]="1"
     with ThreadingHTTPServer(("127.0.0.1",9093),Fault) as server:
         thread=Thread(target=server.serve_forever,daemon=True)
         thread.start()

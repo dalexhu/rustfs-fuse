@@ -23,7 +23,7 @@ BASE = "/tmp/rustfs-fuse-v0.2.0-alpha.2-linux-x86_64/rustfs-fuse"
 def save_pair(op, size, rep, number, route, storage=False):
     key = f"bench-{op}-{size}-{rep}"
     original = b"a" * (size - 1) + b"\n"
-    control = {"direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(os.environ["RFF_SYNC_TRACE"], "serial")
+    control = {"buffered":"barrier","barrier":"direct","direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(os.environ["RFF_SYNC_TRACE"], "serial")
     order = list(permutations(("base", control, "w16")))[(rep + 3*number) % 6]
     if storage:
         order = ("disk","ram") if (rep+number)%2 else ("ram","disk")
@@ -31,7 +31,8 @@ def save_pair(op, size, rep, number, route, storage=False):
         assert put(key, original) == 200
         mode = control if variant == control else os.environ["RFF_SYNC_TRACE"]
         env["RFF_SYNC_TRACE"] = mode
-        env["RFF_OPEN_TRACE"] = str(int(control == "paired"))
+        env["RFF_OPEN_TRACE"] = str(int(control in ("paired","direct","barrier")))
+        env["RFF_BARRIER_TRACE"] = str(int(control in ("direct","barrier")))
         with tempfile.TemporaryFile() as trace:
             binary = BASE if variant == "base" else "/client"
             with session(binary=binary, stderr=trace, stage_parent="/scratch" if storage and variant=="ram" else None) as (mnt, stage, proc):
@@ -42,7 +43,16 @@ def save_pair(op, size, rep, number, route, storage=False):
                 trace.seek(0)
                 line, = [r.decode().split() for r in trace if r.startswith(b"sync_ns ")]
                 assert line[:2] == ["sync_ns", mode]
-                if control == "paired" and op != "byte":
+                if control in ("direct","barrier"):
+                    trace.seek(0)
+                    dirs = [int(r.split()[1]) for r in trace if r.startswith(b"dir_ns ")]
+                    assert len(dirs)==3,dirs
+                    row["dirs"] = dirs
+                    if op=="byte":
+                        trace.seek(0)
+                        first, = [r.split() for r in trace if r.startswith(b"editing_ns ")]
+                        row["first"] = list(map(int,first[1:]))
+                if control in ("paired","direct","barrier") and op != "byte":
                     trace.seek(0)
                     rec, = [r.split() for r in trace if r.startswith(b"open_ns ")]
                     row["opening"] = dict(zip(("remote","temp","overlap","install"),map(int,rec[1:]),strict=True))
@@ -51,6 +61,8 @@ def save_pair(op, size, rep, number, route, storage=False):
                 row["trace"] = dict(zip(names, map(int, line[2:]), strict=True))
         assert status(client.delete_object, Key=key) == 204
         target = row["roles"]["target"]
+        if control in ("direct","barrier"):
+            row["upstream_ms"] = target.pop("upstream_ms")
         skip = variant != "base" and op != "byte"
         assert target["download"] == (0 if skip else size), target
         assert target["calls"].get("GET304", 0) == int(skip)
@@ -170,7 +182,7 @@ if __name__ == "__main__":
         safety()
     else:
         assert group in ("byte", "empty", "short", "rewrite")
-        sizes = (4096, MIB) if os.environ["RFF_SYNC_TRACE"] in ("eager", "retire", "data", "paired", "direct") else (4096, MIB, LIMIT)
+        sizes = (4096, MIB) if os.environ["RFF_SYNC_TRACE"] in ("eager", "retire", "data", "paired", "direct", "barrier", "buffered") else (4096, MIB, LIMIT)
         for length in sizes:
             for i in range(1 if os.environ["W16_MODE"] == "smoke" else 33):
                 save_pair(group, length, i, int(os.environ["W16_ROUND"]), os.environ["BENCH_ROUTE"])

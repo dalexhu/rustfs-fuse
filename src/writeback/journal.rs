@@ -56,7 +56,15 @@ fn private(path: &Path) -> io::Result<File> {
         .open(path)
 }
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
+    let dir = File::open(dir)?;
+    let timer = (cfg!(feature = "lab-timing")
+        && std::env::var("RFF_BARRIER_TRACE").as_deref() == Ok("1"))
+    .then(std::time::Instant::now);
+    dir.sync_all()?;
+    if let Some(start) = timer {
+        eprintln!("dir_ns {}", start.elapsed().as_nanos());
+    }
+    Ok(())
 }
 fn persist(dir: &Path, id: u64, record: &Intent) -> io::Result<()> {
     let sync_write =
@@ -126,7 +134,10 @@ impl Prepared {
         // O_DSYNC covers the bytes and length of the private journal.
         // Keep the rename and directory barrier in install.
         let direct = cfg!(feature = "lab-timing")
-            && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("direct");
+            && matches!(
+                std::env::var("RFF_SYNC_TRACE").as_deref(),
+                Ok("direct" | "barrier")
+            );
         let mut file = if direct {
             OpenOptions::new()
                 .write(true)
@@ -141,7 +152,12 @@ impl Prepared {
         let pending = Self { temp };
         file.write_all(&serde_json::to_vec(record).map_err(|_| EIO)?)
             .map_err(local)?;
-        if !direct {
+        // Isolate buffered write followed by fdatasync from O_DSYNC.
+        if cfg!(feature = "lab-timing")
+            && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("buffered")
+        {
+            file.sync_data().map_err(local)?;
+        } else if !direct {
             file.sync_all().map_err(local)?;
         }
         Ok(pending)
@@ -216,6 +232,18 @@ impl Workspace {
                     std::env::var("RFF_EDIT_TRACE").as_deref() == Ok("1"),
                 )
                 .map_err(local);
+            }
+            #[cfg(feature = "lab-timing")]
+            if record.base.is_some() && n.base_size <= MAX_READ {
+                let barrier = matches!(
+                    std::env::var("RFF_SYNC_TRACE").as_deref(),
+                    Ok("barrier" | "buffered")
+                );
+                let trace = std::env::var("RFF_BARRIER_TRACE").as_deref() == Ok("1");
+                if barrier || trace {
+                    let flags = if barrier { libc::O_DSYNC } else { 0 };
+                    return replace_record(&self.root, id, &record, flags, trace).map_err(local);
+                }
             }
             persist(&self.root, id, &record).map_err(local)?;
         }

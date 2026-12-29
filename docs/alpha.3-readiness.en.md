@@ -9,8 +9,8 @@
 | W12 | [Preflight and two local rehearsals](w12/README.md) | Await four distinct physical servers, a separate Linux x86_64 client, dedicated volumes and approved operations |
 | W13–14 | No D2 run | Blocked on W12. Verify cross-endpoint conditions and visibility before editing, quorum loss, rejoin and reconciliation |
 | W15 | [Published alpha.2 controls](w15/README.md) | Available for comparison |
-| W16 | [Open and storage comparison](w16/direct.en.md) | Both prior misses cleared, three new misses. 45/48 passed. Keep lab-only |
-| W17 | [Full edits, recovery and cost](w17/cycle.en.md) | 5/6 passed. N1 round 1 over budget. 72/72 fault cases passed. D1 CPU up 34–37% vs same-build PUT |
+| W16 | [Journal, directory and PUT timing](w16/barrier.en.md) | Original three within budget on replay. Barrier 44/48, buffered 43/48. Keep lab-only |
+| W17 | [Batched reads and orphan cleanup](w17/bulk.en.md) | 6/6 edit budgets and 72/72 native faults passed. D1 CPU fell but combined traffic exceeded PUT by about 8%. Recheck direct fsync tails |
 | Review fixes | [ARM64 regression tests](write-regression.en.md) · [Native coverage](w16/paired.en.md) | N1 x86_64 regression passed on a timing build. Recheck on the candidate |
 | W18 | No single release archive passed complete acceptance | Blocked |
 

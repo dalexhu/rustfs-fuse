@@ -147,7 +147,7 @@ fn eager(size: u64) -> bool {
         && size <= MAX_READ
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("eager" | "retire" | "data" | "paired" | "direct")
+            Ok("eager" | "retire" | "data" | "paired" | "direct" | "barrier" | "buffered")
         )
 }
 
@@ -155,7 +155,14 @@ fn pipeline() -> bool {
     cfg!(feature = "lab-timing")
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("pipeline" | "eager" | "retire" | "data" | "paired" | "direct")
+            Ok("pipeline"
+                | "eager"
+                | "retire"
+                | "data"
+                | "paired"
+                | "direct"
+                | "barrier"
+                | "buffered")
         )
 }
 
@@ -207,7 +214,7 @@ fn snapshot(file: &File, size: usize) -> Result<Snapshot> {
         && size <= MAX_READ as usize
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("data" | "direct")
+            Ok("data" | "direct" | "barrier" | "buffered")
         )
     {
         file.sync_data().map_err(local)?;
@@ -525,18 +532,30 @@ impl Workspace {
             if let Some(body) = first {
                 return f.write_all_at(&body, 0).map_err(local);
             }
-            let width = if pipeline() { 4 } else { 1 };
-            for cursor in (0..n.size).step_by(width * MAX_READ as usize) {
-                let end = (cursor + width as u64 * MAX_READ).min(n.size);
+            let (width, chunk) = if cfg!(feature = "lab-multipart")
+                && self.store.identity().0.trim_end_matches('/') == "http://127.0.0.1:9080"
+                && self.store.identity().1.starts_with("rff-")
+                && std::env::var("RFF_BATCH_READ").as_deref() == Ok("1")
+                && n.size >= 8 * MAX_READ
+            {
+                (2, 8 * MAX_READ)
+            } else {
+                (if pipeline() { 4 } else { 1 }, MAX_READ)
+            };
+            for cursor in (0..n.size).step_by(width * chunk as usize) {
+                let end = (cursor + width as u64 * chunk).min(n.size);
                 let tag = n.tag.clone().ok_or(EIO)?;
-                let reads = (cursor..end).step_by(MAX_READ as usize).map(|start| {
-                    let last = (start + MAX_READ).min(end) - 1;
-                    let future = self.store.range(Range {
-                        key: n.key.clone(),
-                        if_match: tag.clone(),
-                        start,
-                        end_inclusive: last,
-                    });
+                let reads = (cursor..end).step_by(chunk as usize).map(|start| {
+                    let last = (start + chunk).min(end) - 1;
+                    let future = self.store.bounded_range(
+                        Range {
+                            key: n.key.clone(),
+                            if_match: tag.clone(),
+                            start,
+                            end_inclusive: last,
+                        },
+                        chunk,
+                    );
                     async move { (start, last, future.await) }
                 });
                 for (start, last, response) in
@@ -744,7 +763,10 @@ impl Workspace {
                             && size <= MAX_READ as usize
                             && staged.base.is_some()
                             && small_base
-                            && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("paired")
+                            && matches!(
+                                std::env::var("RFF_SYNC_TRACE").as_deref(),
+                                Ok("paired" | "barrier" | "buffered")
+                            )
                         {
                             let (draft, temp) = paired_snapshot(
                                 &file,
@@ -867,7 +889,7 @@ impl Workspace {
             && size <= MAX_READ as usize
             && matches!(
                 std::env::var("RFF_SYNC_TRACE").as_deref(),
-                Ok("retire" | "data" | "paired" | "direct")
+                Ok("retire" | "data" | "paired" | "direct" | "barrier" | "buffered")
             )
         {
             self.unlink_confirmed(id, intent, tag.clone())?;
@@ -920,6 +942,8 @@ impl Workspace {
                         | "data"
                         | "paired"
                         | "direct"
+                        | "barrier"
+                        | "buffered"
                 )
             {
                 let finish = started.ns();

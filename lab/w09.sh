@@ -18,6 +18,9 @@ config=w05.conf
 if [[ $suite == w15 || $suite == w16 ]]; then config=w15.conf; fi
 if [[ $suite == w17client ]]; then config=w17_client.conf; fi
 sed "s/127.0.0.1:9000/127.0.0.1:$target/" "$config" > "$MC_CONFIG_DIR/count.conf"
+if [[ $suite == w16 && ${W16_POLICY:-} =~ ^(barrier|buffered)$ ]]; then
+  sed -i.bak 's/\$uri/\$uri \$upstream_header_time \$upstream_response_time/' "$MC_CONFIG_DIR/count.conf"
+fi
 if [[ $suite == w16 && $W16_GROUP == safety ]]; then
   sed -i.bak -e '/^http {/a\
   map "$uri:$http_range" $deny { default 0; ~/denied:bytes= 1; }
@@ -70,12 +73,12 @@ if [[ $suite == w17client ]]; then
     rm /client
     install -m755 /pkg/w17 /client
   '
-  if [[ ${W17_SMART:-} == 6 ]]; then
+  if [[ ${W17_SMART:-} =~ ^[67]$ ]]; then
     FUSE_CYCLE=1 python3 -Bu server_host.py "$run" "$route" "$gateway" "$W17_MODE" "$W17_ROUND" \
-      docker exec -i -u tester -e W17_MODE -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" \
+      docker exec -i -u tester -e W17_SMART -e W17_MODE -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" \
       timeout 1800 python3 -Bu /lab/edit_cycle.py
     echo 'PASS verified full edit cycles'
-    docker exec -u tester -e W17_MODE -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" \
+    docker exec -u tester -e W17_SMART_ORIG="$W17_SMART" -e W17_MODE -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" \
       timeout 600 python3 -Bu /lab/edit_faults.py
   else
     script=w17_client.py

@@ -81,6 +81,8 @@ def loop(monitors, worker):
     count = 33 if mode == "full" else 1
     assert not (cycle and sweep)
     total = ((3 if mode=="full" else 2) if cycle else 6 if sweep else 4)*count
+    if cycle and os.getenv("W17_SMART")=="7":
+        total += count
     for i in range(total):
         assert line(worker) == "ready"
         if i == 0:

@@ -1,6 +1,6 @@
 # W16 · Where truncating opens wait
 
-[中文](direct.zh-CN.md) · [Prior run](paired.en.md) · [Matched phases](open-tail.md) · [Matrix](direct.md) · [Samples](direct.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52437029727)
+[中文](direct.zh-CN.md) · [Prior run](paired.en.md) · [Matched phases](open-tail.md) · [Matrix](direct.md) · [Samples](direct.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52437029727) · [First write, directory sync and PUT](barrier.en.md)
 
 **45/48 passed. Keep disabled.** A 1 MiB empty round 2 moved from +22.17% to +1.69%, A 4 KiB rewrite round 1 from +35.72% to −16.76%. Paired also passed both on the same runners, so causality is unresolved. Across 48 cells the median change in p95 against concurrent paired was −0.36% total, +1.14% open and +4.63% draft sync.
 

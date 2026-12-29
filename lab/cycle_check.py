@@ -39,22 +39,24 @@ def faults(b):
     assert list(checks) == [f'PASS {b["route"]} complete, no remaining mounts', "PASS cleanup "+b["run"]]
 
 
-def samples(b):
-    groups = {k:[] for k in METHODS}
-    assert len(b["samples"]) == 99
+def samples(b, bulk=False):
+    methods = METHODS + (("bulk",) if bulk else ())
+    groups = {k:[] for k in methods}
+    assert len(b["samples"]) == 33*len(methods)
     for i,s in enumerate(b["samples"]):
-        rep,pos = divmod(i,3)
-        method = list(permutations(METHODS))[(rep+3*b["round"])%6][pos]
+        rep,pos = divmod(i,len(methods))
+        method = (methods[(rep+2*b["round"]+pos)%4] if bulk else
+                  list(permutations(METHODS))[(rep+3*b["round"])%6][pos])
         assert set(s)==FIELDS | set(PHASES) | {"overlap","span","nodes","rss_kib","stage_bytes"}
         assert all(s[k]==b[k] for k in ("run","route","round"))
         assert (s["rep"],s["variant"],s["offset"]) == (rep,method,rep%8*PART+rep*7919+42)
         assert all(positive(s[k]) for k in PHASES)
         assert sum(s[k] for k in PHASES)==s["ns"]<=s["span"]
         assert positive(s["rss_kib"]) and s["stage_bytes"]>=SIZE
-        upload = 5*MIB if method=="dsync" else SIZE
+        upload = 5*MIB if method in ("dsync","bulk") else SIZE
         assert (s["download"],s["upload"],s["copied"])==(SIZE,upload,SIZE-upload)
-        assert s["http"]>SIZE+upload and s["requests"]==(75+int(rep%8!=0) if method=="dsync" else 70)
-        assert 0<=s["overlap"]<=(1+int(rep%8!=0) if method=="dsync" else 0)
+        assert s["http"]>SIZE+upload and s["requests"]==(75-56*int(method=="bulk")+int(rep%8!=0) if method in ("dsync","bulk") else 70)
+        assert 0<=s["overlap"]<=(1+int(rep%8!=0) if method in ("dsync","bulk") else 0)
         assert len(s["nodes"])==(1 if b["route"]=="N1" else 4)
         for node in s["nodes"]:
             assert set(node)=={"cpu_us","rx","tx","rbytes","wbytes"}
@@ -65,7 +67,8 @@ def samples(b):
     return groups
 
 
-def report(batches, run, commit):
+def report(batches, run, commit, bulk=False):
+    candidate = "bulk" if bulk else "dsync"
     assert run.isdecimal() and re.fullmatch("[a-f0-9]{40}",commit)
     assert len(batches)==6
     assert len({b["run"] for b in batches})==6 and len({b["digest"] for b in batches})==1
@@ -78,9 +81,9 @@ def report(batches, run, commit):
         assert (b["route"],b["round"],b["workflow"],b["commit"],b["attempt"])==(route,num,run,commit,"1")
         assert re.fullmatch("rff-[a-f0-9]{16}",b["run"]) and re.fullmatch("[a-f0-9]{64}",b["digest"])
         faults(b)
-        groups = samples(b)
+        groups = samples(b,bulk)
         tail = {k:p95([r["ns"] for r in rows]) for k,rows in groups.items()}
-        missed += 10*tail["dsync"] > 11*min(tail["base"],tail["put"])
+        missed += 10*tail[candidate] > 11*min(tail["base"],tail["put"])
         for k,rows in groups.items():
             def values(name):
                 return [r[name] for r in rows]
@@ -111,10 +114,11 @@ if __name__=="__main__":
     cli.add_argument("--run",required=True)
     cli.add_argument("--commit",required=True)
     cli.add_argument("--pack",type=Path)
+    cli.add_argument("--bulk",action="store_true")
     cli.add_argument("--require-budget",action="store_true")
     args=cli.parse_args()
     batches=list(collect(args.source)) if args.source.is_dir() else [parse(s) for s in args.source.read_text().splitlines()]
-    over=report(batches,args.run,args.commit)
+    over=report(batches,args.run,args.commit,args.bulk)
     if args.pack:
         assert args.source.is_dir()
         with args.pack.open("x") as out:

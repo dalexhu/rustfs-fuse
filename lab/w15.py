@@ -18,7 +18,8 @@ def traffic(name):
     sleep(.02)
     roles = {}
     for line in events:
-        method, code, length, body, request, response, uri = line.split()
+        method, code, length, body, request, response, uri, *timing = line.split()
+        assert len(timing) in (0,2)
         key = uri.split("/", 2)[-1]
         role = ("target" if key == name else "bucket" if uri.rstrip("/") == "/" + bucket
                 else "backup" if key.endswith("~") else "temporary")
@@ -32,6 +33,8 @@ def traffic(name):
             row["download"] += int(body)
         if method == "PUT":
             row["upload"] += int(length)
+            if timing:
+                row["upstream_ms"] = [round(float(t)*1000) for t in timing]
     return roles
 
 

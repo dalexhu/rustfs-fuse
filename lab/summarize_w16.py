@@ -114,14 +114,30 @@ TRACE = "sync read hash guards prepare intent put ack finish".split()
 
 def sample(row, meta, size, rep, variant, phases=False, journal=False):
     fields = "run route round variant digest op size rep roles ns rss_kib stage_bytes verified logical"
+    if journal in ("barrier","buffered"):
+        fields += " upstream_ms"
+        h,r = row["upstream_ms"]
+        require(all(type(x) is int for x in (h,r)) and 0<=h<=r, "invalid PUT upstream")
     if phases and variant != "base":
         fields += " trace"
         if journal:
             fields += " policy"
             mode = journal if isinstance(journal, str) else "journal"
-            require(row.get("policy") == (variant if variant in ("serial","eager","retire","data","paired") else mode),
+            require(row.get("policy") == (variant if variant in ("serial","eager","retire","data","paired","direct","barrier") else mode),
                     "unexpected journal mode")
-        if journal == "direct" and meta["op"] != "byte":
+        if journal in ("barrier","buffered"):
+            fields += " dirs"
+            a,b,c = row["dirs"]
+            require(all(type(x) is int and x>0 for x in (a,b,c)) and
+                    b<=row["trace"]["intent"] and c<=row["trace"]["finish"], "invalid directory barriers")
+            if meta["op"]=="byte":
+                fields += " first"
+                w,i = row["first"]
+                require(type(w) is int and type(i) is int and w>0 and a<=i
+                        and w+i<=row["ns"]["write"], "invalid first write")
+            else:
+                require(a<=row["opening"]["install"], "invalid open directory sync")
+        if journal in ("direct","barrier","buffered") and meta["op"] != "byte":
             fields += " opening"
             o = row["opening"]
             require(set(o) == {"remote","temp","overlap","install"} and
@@ -132,7 +148,7 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
         require(set(t) == set(TRACE) and all(type(x) is int and x >= 0 for x in t.values()),
                 "invalid sync trace")
         local = t["sync"] + t["read"] + t["hash"]
-        lower = (local + t["guards"] if variant == "serial" or (journal not in ("pipeline","eager","retire","data","paired","direct") and (journal or row["verified"] > MIB))
+        lower = (local + t["guards"] if variant == "serial" or (journal not in ("pipeline","eager","retire","data","paired","direct","barrier","buffered") and (journal or row["verified"] > MIB))
                  else max(local, t["guards"]))
         require(t["prepare"] >= lower and min(t["put"], t["guards"], t["intent"], t["ack"], t["finish"]) > 0
                 and sum(t[k] for k in TRACE[4:]) <= row["ns"]["sync"], "inconsistent phase timings")
@@ -167,9 +183,9 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
 
 
 def matrix(records, phases=False, journal=False):
-    sizes = SIZES[:2] if journal in ("eager","retire","data","paired","direct") else SIZES
+    sizes = SIZES[:2] if journal in ("eager","retire","data","paired","direct","barrier","buffered") else SIZES
     phases = phases or journal
-    variants = ("base", {"direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(journal,"serial"), "w16") if phases else VARIANTS
+    variants = ("base", {"buffered":"barrier","barrier":"direct","direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(journal,"serial"), "w16") if phases else VARIANTS
     pending = {(r, op, n) for r in ROUTES for op in (*OPS, "safety") for n in (1, 2)}
     runs, identities, kernels = set(), set(), {}
     cells = []
@@ -276,6 +292,8 @@ def main():
     modes.add_argument("--journal", action="store_true")
     modes.add_argument("--pipeline", action="store_true")
     modes.add_argument("--small", action="store_true")
+    modes.add_argument("--buffered", action="store_true")
+    modes.add_argument("--barrier", action="store_true")
     modes.add_argument("--direct", action="store_true")
     modes.add_argument("--paired", action="store_true")
     modes.add_argument("--data", action="store_true")
@@ -286,7 +304,7 @@ def main():
     else:
         with gzip.open(args.source, "rt") as f:
             records = [parse(line) for line in f]
-    cells = matrix(records, args.phases, "direct" if args.direct else "paired" if args.paired else "data" if args.data else "retire" if args.retire else "eager" if args.small else "pipeline" if args.pipeline else args.journal)
+    cells = matrix(records, args.phases, "buffered" if args.buffered else "barrier" if args.barrier else "direct" if args.direct else "paired" if args.paired else "data" if args.data else "retire" if args.retire else "eager" if args.small else "pipeline" if args.pipeline else args.journal)
     require(not args.run or records[0]["workflow"] == args.run, "unexpected run")
     require(not args.commit or records[0]["commit"] == args.commit, "unexpected commit")
     if args.pack:

@@ -1,6 +1,6 @@
 # W16 · Truncating saves on Linux FUSE
 
-[简体中文](README.zh-CN.md) · [Alpha.3 plan](../v0.2.0-alpha.3.en.md) · [W15 baseline](../w15/README.md) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52400388265) · [Concurrent checks](guards.en.md) · [Local journal](journal.en.md) · [Prepared intent and range reads](pipeline.en.md) · [Confirmation cleanup](retire.en.md) · [Draft sync](data.en.md) · [Parallel sync](paired.en.md) · [Open latency](direct.en.md)
+[简体中文](README.zh-CN.md) · [Alpha.3 plan](../v0.2.0-alpha.3.en.md) · [W15 baseline](../w15/README.md) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52400388265) · [Concurrent checks](guards.en.md) · [Local journal](journal.en.md) · [Prepared intent and range reads](pipeline.en.md) · [Confirmation cleanup](retire.en.md) · [Draft sync](data.en.md) · [Parallel sync](paired.en.md) · [Open latency](direct.en.md) · [First write, directory sync and PUT](barrier.en.md)
 
 **The performance gate failed on 2026-12-28 UTC.** All 15 native jobs completed and all 30 environments confirmed cleanup. Correctness and traffic checks passed. The independent post-run check found **7 of 72** route, operation, size and round combinations above the 10% latency budget. The workflow tested the workload only. Its green status alone does not qualify this change for release.
 

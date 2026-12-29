@@ -175,6 +175,12 @@ impl ReadStore for S3Store {
         })
     }
     async fn range(&self, req: Range) -> Result<RangeReply> {
+        self.bounded_range(req, MAX_READ).await
+    }
+}
+
+impl S3Store {
+    pub(crate) async fn bounded_range(&self, req: Range, limit: u64) -> Result<RangeReply> {
         let Range {
             key,
             start,
@@ -183,7 +189,7 @@ impl ReadStore for S3Store {
         } = req;
         let size = end
             .checked_sub(start)
-            .filter(|&n| n < MAX_READ)
+            .filter(|&n| n < limit)
             .ok_or(StoreError::InvalidRange)?
             + 1;
         if !crate::file::strong_tag(&if_match) {

@@ -96,6 +96,17 @@ jobs:
             --commit bf1ffb0aa1287145ccfa76f0b624001311c36150 | diff - docs/w17/cycle.md
           python3 -B lab/cycle_analysis.py | diff - docs/w17/cycle-cost.md
           python3 -B lab/cycle_test.py
+          python3 -B lab/summarize_w16.py docs/w16/barrier.jsonl.gz --barrier --report-only \
+            --run 52440128447 --commit 025a85660068e74868466d922a00233f702f9202 | diff - docs/w16/barrier.md
+          python3 -B lab/tail_analysis.py barrier | diff - docs/w16/barrier-tail.md
+          python3 -B lab/summarize_w16.py docs/w16/buffered.jsonl.gz --buffered --report-only \
+            --run 52442081631 --commit f28ac9c4602b5bffc9b040afadb831a17f017a2b | diff - docs/w16/buffered.md
+          python3 -B lab/tail_analysis.py buffered | diff - docs/w16/buffered-tail.md
+          python3 -B lab/cycle_check.py docs/w17/bulk.jsonl --bulk \
+            --run 52439993289 --commit 88b26a839703cac9b412f485293471627131d77c | diff - docs/w17/bulk.md
+          python3 -B lab/tail_analysis.py bulk | diff - docs/w17/bulk-cost.md
+          python3 -B lab/orphan_test.py
+          python3 -B lab/interval_test.py
       - name: Check isolated lab features
         run: |
           cargo clippy --locked --offline --all-targets --all-features -- -D warnings

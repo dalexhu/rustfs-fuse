@@ -1,6 +1,6 @@
 # W16 · 截断打开和草稿同步的尾延迟
 
-[English](direct.en.md) · [上次实验](paired.zh-CN.md) · [分阶段对照](open-tail.md) · [完整矩阵](direct.md) · [样本](direct.jsonl.gz) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52437029727)
+[English](direct.en.md) · [上次实验](paired.zh-CN.md) · [分阶段对照](open-tail.md) · [完整矩阵](direct.md) · [样本](direct.jsonl.gz) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52437029727) · [首次写入、目录同步与 PUT](barrier.zh-CN.md)
 
 **45/48 组达标，暂不启用。** A 的 1 MiB 清空第二轮从 +22.17% 回到 +1.69%，4 KiB 重写第一轮从 +35.72% 回到 −16.76%。同机 paired 在这两组也达标，不能认定修复。对比同机 paired，48 组 p95 变化的中位数为总耗时 −0.36%、打开 +1.14%、草稿同步 +4.63%。
 
