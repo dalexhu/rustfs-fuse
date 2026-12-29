@@ -1,6 +1,6 @@
 # W16 · Cleaning up a confirmed small save
 
-[中文](retire.zh-CN.md) · [Previous six misses](pipeline.en.md) · [Matched cells](retire-matched.md) · [All cells and phases](retire.md) · [Samples](retire.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52424800211)
+[中文](retire.zh-CN.md) · [Previous six misses](pipeline.en.md) · [Matched cells](retire-matched.md) · [All cells and phases](retire.md) · [Samples](retire.jsonl.gz) · [Native run](https://github.com/dalexhu/rustfs-fuse/actions/runs/52424800211) · [Draft sync](data.en.md)
 
 **46/48 passed. The gate remains blocked.** On 2026-12-29 UTC all six previously failing cells were within budget. The other 42 produced two new misses, both on direct D1 node A with 1 MiB originals. N1 and proxy passed all 16 cells each. In this run the eager control missed four cells. The median of 48 paired p95 changes versus eager was −61.77% for confirmation plus cleanup, −3.67% for fsync and −2.91% for total latency. Direct A's median total increased 9.36%. Different hosts and variable tails prevent attributing every cleared cell to the change.
 

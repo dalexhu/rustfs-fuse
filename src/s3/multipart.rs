@@ -379,7 +379,8 @@ impl S3Store {
                     | "w17-smart"
                     | "w17-compact"
                     | "w17-minimal"
-                    | "w17-wave")
+                    | "w17-wave"
+                    | "w17-dsync")
             )
             && !key.is_empty()
             && key
@@ -399,7 +400,7 @@ impl S3Store {
             return Err(StoreError::InvalidResponse);
         }
         let mode = std::env::var("RUSTFS_FUSE_LAB_COPY");
-        let wave = mode.as_deref() == Ok("w17-wave");
+        let wave = matches!(mode.as_deref(), Ok("w17-wave" | "w17-dsync"));
         let minimal = wave || mode.as_deref() == Ok("w17-minimal");
         let compact = minimal || mode.as_deref() == Ok("w17-compact");
         let ranges = changes.ranges(source.size, compact, minimal);
@@ -437,9 +438,10 @@ impl S3Store {
             let mut completed = Vec::new();
             let schedule = match std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() {
                 Ok("w17-adaptive") => Schedule::Adaptive(changes.0),
-                Ok("w17-parallel" | "w17-smart" | "w17-compact" | "w17-minimal" | "w17-wave") => {
-                    Schedule::Fixed(4)
-                }
+                Ok(
+                    "w17-parallel" | "w17-smart" | "w17-compact" | "w17-minimal" | "w17-wave"
+                    | "w17-dsync",
+                ) => Schedule::Fixed(4),
                 _ => Schedule::Fixed(1),
             };
             let uid = &uid;

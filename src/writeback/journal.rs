@@ -67,25 +67,42 @@ fn persist(dir: &Path, id: u64, record: &Intent) -> io::Result<()> {
 // Each replacement is one contiguous write. O_SYNC covers the temporary
 // file's data and metadata. The rename still requires its own directory sync.
 fn persist_with(dir: &Path, id: u64, record: &Intent, sync_write: bool) -> io::Result<()> {
+    replace_record(
+        dir,
+        id,
+        record,
+        if sync_write { libc::O_SYNC } else { 0 },
+        false,
+    )
+}
+
+fn replace_record(dir: &Path, id: u64, record: &Intent, flags: i32, trace: bool) -> io::Result<()> {
+    let start = trace.then(std::time::Instant::now);
     let bytes = serde_json::to_vec(record)?;
     let temp = dir.join(format!("{id}.next"));
-    let mut f = if sync_write {
+    let mut f = if flags != 0 {
         OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .custom_flags(libc::O_SYNC)
+            .custom_flags(flags)
             .open(&temp)?
     } else {
         private(&temp)?
     };
     let result = (|| {
         f.write_all(&bytes)?;
-        if !sync_write {
+        if flags == 0 {
             f.sync_all()?;
         }
+        let written = start.map(|s| s.elapsed().as_nanos());
         fs::rename(&temp, dir.join(format!("{id}.json")))?;
-        sync_dir(dir)
+        sync_dir(dir)?;
+        if let (Some(s), Some(write)) = (start, written) {
+            let install = s.elapsed().as_nanos() - write;
+            eprintln!("editing_ns {write} {install}");
+        }
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(temp);
@@ -163,7 +180,28 @@ impl Workspace {
             return Err(e);
         }
         if !n.dirty {
-            persist(&self.root, id, &self.intent(id, None)?).map_err(local)?;
+            let record = self.intent(id, None)?;
+            #[cfg(feature = "lab-multipart")]
+            if record.base.is_some()
+                && self.store.lab_copy_enabled(&record.key)
+                && let Ok(mode) = std::env::var("RUSTFS_FUSE_LAB_COPY")
+                && matches!(mode.as_str(), "w17-wave" | "w17-dsync")
+            {
+                let flags = if mode == "w17-dsync" {
+                    libc::O_DSYNC
+                } else {
+                    0
+                };
+                return replace_record(
+                    &self.root,
+                    id,
+                    &record,
+                    flags,
+                    std::env::var("RFF_EDIT_TRACE").as_deref() == Ok("1"),
+                )
+                .map_err(local);
+            }
+            persist(&self.root, id, &record).map_err(local)?;
         }
         Ok(())
     }
@@ -456,19 +494,19 @@ mod tests {
     }
     #[test]
     fn journal_modes_keep_format_and_refuse_existing_temp() {
-        for sync_write in [false, true] {
+        for flags in [0, libc::O_SYNC, libc::O_DSYNC] {
             let dir = tempfile::tempdir().unwrap();
             let mut intent = record();
             let base = dir.path().join("2.json");
             let next = dir.path().join("2.next");
-            persist_with(dir.path(), 2, &intent, sync_write).unwrap();
+            replace_record(dir.path(), 2, &intent, flags, false).unwrap();
             let old = fs::read(&base).unwrap();
             assert_eq!(old, serde_json::to_vec(&intent).unwrap());
             assert_eq!(base.metadata().unwrap().mode() & 0o777, 0o600);
             fs::write(&next, b"other").unwrap();
             intent.phase = Phase::Sending;
             assert_eq!(
-                persist_with(dir.path(), 2, &intent, sync_write)
+                replace_record(dir.path(), 2, &intent, flags, false)
                     .unwrap_err()
                     .kind(),
                 io::ErrorKind::AlreadyExists
@@ -476,7 +514,7 @@ mod tests {
             assert_eq!(fs::read(&base).unwrap(), old);
             assert_eq!(fs::read(&next).unwrap(), b"other");
             fs::remove_file(&next).unwrap();
-            persist_with(dir.path(), 2, &intent, sync_write).unwrap();
+            replace_record(dir.path(), 2, &intent, flags, false).unwrap();
             assert_eq!(
                 fs::read(&base).unwrap(),
                 serde_json::to_vec(&intent).unwrap()

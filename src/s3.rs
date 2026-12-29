@@ -238,6 +238,25 @@ impl ReadStore for S3Store {
 
 // Keep mutations outside ReadStore. All destinations require an explicit precondition.
 #[cfg(target_os = "linux")]
+fn put_deadline(bytes: usize) -> Duration {
+    Duration::from_secs(10 + (bytes as u64).div_ceil(1 << 20))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn put_deadline_rounds_up_each_started_mib() {
+    for (size, seconds) in [
+        (0, 10),
+        (1, 11),
+        (1 << 20, 11),
+        ((1 << 20) + 1, 12),
+        (64 << 20, 74),
+    ] {
+        assert_eq!(put_deadline(size), Duration::from_secs(seconds));
+    }
+}
+
+#[cfg(target_os = "linux")]
 impl S3Store {
     pub(crate) fn identity(&self) -> (&str, &str) {
         (&self.endpoint, &self.bucket)
@@ -283,6 +302,9 @@ impl S3Store {
         tag: Option<&str>,
         data: Vec<u8>,
     ) -> Result<String> {
+        // Reserve the usual request allowance plus one second per started
+        // MiB. Only this conditional PUT gets the larger deadline.
+        let deadline = put_deadline(data.len());
         let request = self
             .client
             .put_object()
@@ -296,6 +318,14 @@ impl S3Store {
         };
         crate::lab_event("PUT");
         request
+            .customize()
+            .config_override(
+                aws_sdk_s3::config::Builder::new().timeout_config(
+                    aws_sdk_s3::config::timeout::TimeoutConfig::builder()
+                        .operation_timeout(deadline)
+                        .build(),
+                ),
+            )
             .send()
             .await
             .map_err(error)?

@@ -119,13 +119,13 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
         if journal:
             fields += " policy"
             mode = journal if isinstance(journal, str) else "journal"
-            require(row.get("policy") == (variant if variant in ("serial","eager") else mode),
+            require(row.get("policy") == (variant if variant in ("serial","eager","retire") else mode),
                     "unexpected journal mode")
         t = row["trace"]
         require(set(t) == set(TRACE) and all(type(x) is int and x >= 0 for x in t.values()),
                 "invalid sync trace")
         local = t["sync"] + t["read"] + t["hash"]
-        lower = (local + t["guards"] if variant == "serial" or (journal not in ("pipeline","eager","retire") and (journal or row["verified"] > MIB))
+        lower = (local + t["guards"] if variant == "serial" or (journal not in ("pipeline","eager","retire","data") and (journal or row["verified"] > MIB))
                  else max(local, t["guards"]))
         require(t["prepare"] >= lower and min(t["put"], t["guards"], t["intent"], t["ack"], t["finish"]) > 0
                 and sum(t[k] for k in TRACE[4:]) <= row["ns"]["sync"], "inconsistent phase timings")
@@ -160,9 +160,9 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
 
 
 def matrix(records, phases=False, journal=False):
-    sizes = SIZES[:2] if journal in ("eager","retire") else SIZES
+    sizes = SIZES[:2] if journal in ("eager","retire","data") else SIZES
     phases = phases or journal
-    variants = ("base", "eager" if journal == "retire" else "serial", "w16") if phases else VARIANTS
+    variants = ("base", {"data":"retire","retire":"eager"}.get(journal,"serial"), "w16") if phases else VARIANTS
     pending = {(r, op, n) for r in ROUTES for op in (*OPS, "safety") for n in (1, 2)}
     runs, identities, kernels = set(), set(), {}
     cells = []
@@ -248,7 +248,7 @@ def table(cells):
         print("| Route | Op | Round | B | Variant | " + " | ".join(TRACE) + " | fsync |")
         print("|---" * (6+len(TRACE)) + "|")
         for route, op, number, size, measured in cells:
-            for variant in ("eager" if "eager" in measured else "serial", "w16"):
+            for variant in (v for v in measured if v != "base"):
                 rows = measured[variant]
                 values = [p95([r["trace"][k] for r in rows]) for k in TRACE]
                 values.append(p95([r["ns"]["sync"] for r in rows]))
@@ -269,6 +269,7 @@ def main():
     modes.add_argument("--journal", action="store_true")
     modes.add_argument("--pipeline", action="store_true")
     modes.add_argument("--small", action="store_true")
+    modes.add_argument("--data", action="store_true")
     modes.add_argument("--retire", action="store_true")
     args = cli.parse_args()
     if args.source.is_dir():
@@ -276,7 +277,7 @@ def main():
     else:
         with gzip.open(args.source, "rt") as f:
             records = [parse(line) for line in f]
-    cells = matrix(records, args.phases, "retire" if args.retire else "eager" if args.small else "pipeline" if args.pipeline else args.journal)
+    cells = matrix(records, args.phases, "data" if args.data else "retire" if args.retire else "eager" if args.small else "pipeline" if args.pipeline else args.journal)
     require(not args.run or records[0]["workflow"] == args.run, "unexpected run")
     require(not args.commit or records[0]["commit"] == args.commit, "unexpected commit")
     if args.pack:

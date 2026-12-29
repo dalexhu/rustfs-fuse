@@ -66,10 +66,12 @@ def sweep(b):
         yield op, width, group[3:], observed, durations
 
 
-def fuse(b, minimal=False, wave=False):
+def fuse(b, minimal=False, wave=False, dsync=False):
     methods = ("put", "compact", "minimal") if minimal else METHODS
     if wave:
         methods = ("put", "minimal", "wave")
+    if dsync:
+        methods = ("put", "wave", "dsync")
     rows = b["samples"]
     assert len(rows) == 36*3
     checks = ["PASS persistent "+methods[-1]]
@@ -83,12 +85,18 @@ def fuse(b, minimal=False, wave=False):
     for i, s in enumerate(rows):
         rep, pos = divmod(i, 3)
         variant = list(permutations(methods))[(rep+3*b["round"])%6][pos]
-        assert set(s) == FIELDS | {"overlap"}
+        extra = set()
+        if dsync and variant != "put":
+            extra = {"edit_ns","install_ns"}
+            assert all(positive(s[k]) for k in extra)
+            assert s["edit_ns"] + s["install_ns"] <= s["ns"] - s["sync_ns"]
+        assert set(s) == FIELDS | {"overlap"} | extra
         assert s["variant"] == variant and s["rep"] == rep
         assert s["offset"] == rep%8*8*MIB + 42 + rep*7919
         assert positive(s["ns"]) and positive(s["sync_ns"]) and s["sync_ns"] <= s["ns"]
         upload, requests = {"put": (64,4), "parallel": (8,15),
                             "compact": (5,7+part_count(rep)),
+                            "dsync": (5,9+int(rep%8 != 0)),
                             "wave": (5,9+int(rep%8 != 0)),
                             "minimal": (5,9+int(rep%8 != 0))}[variant]
         assert (s["upload"],s["copied"],s["download"]) == (upload*MIB,(64-upload)*MIB,0)
@@ -106,6 +114,8 @@ def line(*values):
 def report(batches, mode, run, commit):
     server = mode == "sweep"
     target, control = ("minimal","compact") if mode == "minimal" else ("compact","parallel")
+    if mode == "dsync":
+        target, control = "dsync", "wave"
     if mode == "wave":
         target, control = "wave", "minimal"
     assert len(batches) == 6 and run.isdecimal() and re.fullmatch("[a-f0-9]{40}",commit)
@@ -117,7 +127,7 @@ def report(batches, mode, run, commit):
         header += ["Width","p50 ms","p95 ms","Parts p50 ms","CPU p50 ms","RX MiB","TX MiB",
                    "Encodes","Encode ms","Rename ms","Integrity ms","Admission ms","Setup ms","Lock ms"]
     else:
-        header += ["p50 ms","p95 ms","Sync p95 ms","vs PUT %","vs minimal %" if mode == "wave" else "vs compact %" if mode == "minimal" else "vs fixed %","Upload MiB",
+        header += ["p50 ms","p95 ms","Sync p95 ms","vs PUT %","vs wave %" if mode == "dsync" else "vs minimal %" if mode == "wave" else "vs compact %" if mode == "minimal" else "vs fixed %","Upload MiB",
                    "Copy MiB","Requests avg","HTTP MiB avg"]
     line(*header)
     line(*["---"]*len(header))
@@ -142,11 +152,11 @@ def report(batches, mode, run, commit):
                      total("cpu_us")/1e3,total("rx")/MIB,total("tx")/MIB,count,
                      *(stages if width else ["—"]*len(stages)))
         else:
-            groups = fuse(b, mode == "minimal", mode == "wave")
+            groups = fuse(b, mode == "minimal", mode == "wave", mode == "dsync")
             tail = {k:p95([r["ns"] for r in rows]) for k,rows in groups.items()}
             failures += 10*tail[target] > 11*tail["put"]
             for name,rows in groups.items():
-                if mode == "wave":
+                if mode in ("wave","dsync"):
                     write = [s["ns"] - s["sync_ns"] for s in rows]
                     ranked = sorted(rows, key=lambda s: s["ns"])[28]
                     timing.append((route, rnd, name, median(write)/1e6, p95(write)/1e6,
@@ -172,7 +182,7 @@ def report(batches, mode, run, commit):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("mode",choices=("sweep","compact","minimal","wave"))
+    cli.add_argument("mode",choices=("sweep","compact","minimal","wave","dsync"))
     cli.add_argument("source",type=Path)
     cli.add_argument("--run",required=True)
     cli.add_argument("--commit",required=True)

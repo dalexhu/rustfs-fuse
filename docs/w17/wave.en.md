@@ -1,6 +1,6 @@
 # W17 · Streaming the draft and batching part checkpoints
 
-[中文](wave.zh-CN.md) · [Previous three misses](compact.en.md) · [All measurements](wave.md) · [Samples](wave.jsonl) · [Native collection](https://github.com/dalexhu/rustfs-fuse/actions/runs/52424970846)
+[中文](wave.zh-CN.md) · [Previous three misses](compact.en.md) · [All measurements](wave.md) · [Samples](wave.jsonl) · [Native collection](https://github.com/dalexhu/rustfs-fuse/actions/runs/52424970846) · [First edit](dsync.en.md)
 
 **5/6 passed on 2026-12-29 UTC. The gate remains blocked.** Both previous A misses cleared. Proxy round 1 remains above budget. No new misses. All four D1 p95 values improved against the same-run minimal control. On N1, wave was 21.013% slower than minimal in round 1 and 26.080% faster in round 2. Both N1 rounds passed against PUT.
 

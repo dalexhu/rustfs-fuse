@@ -1,7 +1,7 @@
 # Contributing to rustfs-fuse / 参与贡献
 
-English and 中文 are welcome. This is an independent Linux read-only FUSE
-client. Start with the [README](README.md), [roadmap](docs/roadmap.zh-CN.md)
+English and 中文 are welcome. This independent Linux FUSE client defaults to read-only
+access. The alpha series also offers opt-in experimental writes. Start with the [README](README.md), [roadmap](docs/roadmap.zh-CN.md)
 and [open issues](https://github.com/dalexhu/rustfs-fuse/issues).
 For suspected vulnerabilities use [private reporting](SECURITY.md).
 
@@ -59,7 +59,7 @@ a mount. Documentation-only changes should check links, examples and formatting.
 
 ## 中文速览
 
-先搜索重复问题。可用中文提交缺陷、性能对照、改进建议和使用问题。
+客户端默认只读，alpha 系列可显式启用实验性读写。先搜索重复问题。可用中文提交缺陷、性能对照、改进建议和使用问题。
 请提供版本、架构、脱敏复现步骤和预期结果。安全问题走[私密报告](SECURITY.md)。
 从 main 新建分支，每个 PR 解决一个问题。修复附回归测试，性能改动附同条件基线。
 按上面的命令检查格式、Clippy、测试和构建。涉及挂载时仅在可信隔离环境验证，

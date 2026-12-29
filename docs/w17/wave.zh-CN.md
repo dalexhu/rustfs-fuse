@@ -1,6 +1,6 @@
 # W17 · 流式读取草稿与批量记录分块进度
 
-[English](wave.en.md) · [上轮三组超预算](compact.zh-CN.md) · [完整测量](wave.md) · [样本](wave.jsonl) · [原生采集](https://github.com/dalexhu/rustfs-fuse/actions/runs/52424970846)
+[English](wave.en.md) · [上轮三组超预算](compact.zh-CN.md) · [完整测量](wave.md) · [样本](wave.jsonl) · [原生采集](https://github.com/dalexhu/rustfs-fuse/actions/runs/52424970846) · [首次编辑日志](dsync.zh-CN.md)
 
 **2026-12-29 UTC 复测 5/6 组达标，门禁仍未通过。** 上轮直连 A 的两组回退均达标，代理第 1 轮仍超限，没有新增超限。D1 四组的 p95 相对同次 minimal 均下降。N1 相对 minimal 第 1 轮慢 21.013%，第 2 轮快 26.080%，与 PUT 比较时两轮均达标。
 

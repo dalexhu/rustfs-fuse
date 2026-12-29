@@ -103,27 +103,39 @@ impl Filesystem for Workspace {
         let Ok(n) = self.node(id) else {
             return r.error(ENOENT);
         };
-        let parent = n.key.rsplit_once('/').map_or("", |x| x.0);
-        let mut rows = vec![
-            (id, FileType::Directory, "."),
-            (self.paths[parent], FileType::Directory, ".."),
-        ];
-        for (k, i) in &self.paths {
-            let (dir, name) = k.rsplit_once('/').unwrap_or(("", k));
-            if !name.is_empty() && dir == n.key {
-                rows.push((
-                    *i,
-                    if self.nodes[i].dir {
-                        FileType::Directory
-                    } else {
-                        FileType::RegularFile
-                    },
-                    name,
-                ));
-            }
+        if !n.dir {
+            return r.error(libc::ENOTDIR);
         }
-        for (idx, (ino, kind, name)) in rows.into_iter().enumerate().skip(off as usize) {
-            if r.add(ino, idx as i64 + 1, kind, name) {
+        if off < 0 {
+            return r.error(EINVAL);
+        }
+        let parent = n.key.rsplit_once('/').map_or("", |x| x.0);
+        // Cookies 1 and 2 are reserved for dot entries. Node IDs increase
+        // monotonically and are never reused during a mount. Removing any
+        // previously returned name therefore cannot shift the next cookie.
+        if (off == 0 && r.add(id, 1, FileType::Directory, "."))
+            || (off < 2 && r.add(self.paths[parent], 2, FileType::Directory, ".."))
+        {
+            return r.ok();
+        }
+        let first = (off as u64).saturating_sub(1);
+        for (&ino, child) in self.nodes.range(first..) {
+            if !child.linked || child.key.is_empty() {
+                continue;
+            }
+            let (dir, name) = child.key.rsplit_once('/').unwrap_or(("", &child.key));
+            if dir != n.key {
+                continue;
+            }
+            let kind = if child.dir {
+                FileType::Directory
+            } else {
+                FileType::RegularFile
+            };
+            let Some(cookie) = i64::try_from(ino).ok().and_then(|v| v.checked_add(2)) else {
+                return r.error(libc::EOVERFLOW);
+            };
+            if r.add(ino, cookie, kind, name) {
                 break;
             }
         }

@@ -75,6 +75,12 @@ jobs:
           python3 -B lab/pipeline_check.py docs/w16/small.jsonl.gz docs/w16/retire.jsonl.gz --retire | diff - docs/w16/retire-matched.md
           python3 -B lab/sparse_cost.py wave docs/w17/wave.jsonl --run 52424970846 \
             --commit 344398b25dad2580ffaaa4a267843ef555e3404a | diff - docs/w17/wave.md
+          python3 -B lab/summarize_w16.py docs/w16/data.jsonl.gz --data --report-only \
+            --run 52426384279 --commit b56a32368cbe343304aa07793960ac5fbb48568f | diff - docs/w16/data.md
+          python3 -B lab/pipeline_check.py docs/w16/retire.jsonl.gz docs/w16/data.jsonl.gz --data | diff - docs/w16/data-matched.md
+          python3 -B lab/sparse_cost.py dsync docs/w17/dsync.jsonl --run 52426388367 \
+            --commit b56a32368cbe343304aa07793960ac5fbb48568f | diff - docs/w17/dsync.md
+          python3 -B lab/edit_check.py | diff - docs/w17/dsync-matched.md
           python3 -B lab/tail_test.py
       - name: Check isolated lab features
         run: |

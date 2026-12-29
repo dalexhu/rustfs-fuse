@@ -15,10 +15,12 @@ def change(a,b):
     return 100*(b/a-1)
 
 
-def compare(previous,current,retire=False):
+def compare(previous,current,retire=False,data=False):
     control = "eager" if retire else "serial"
     interval = ("ack","finish") if retire else ("prepare","intent")
     label = "Ack + finish" if retire else "Prepare + intent"
+    if data:
+        control, interval, label = "retire", ("sync",), "Draft sync"
     require(previous.keys() == current.keys(), "different test cells")
     print(f"|Route|Op|Round|Bytes|Old vs α2 %|New vs α2 %|{control.title()} vs α2 %|Open Δ %|{label} Δ %|Sync Δ %|Total Δ %|Status|")
     print("|---"*12+"|")
@@ -38,12 +40,12 @@ def compare(previous,current,retire=False):
             return phase("open"), pre, phase("sync"), phase("total")
         ctrl = times(control)
         delta = [change(a,b) for a,b in zip(ctrl,times("w16"))]
-        groups.setdefault(key[0] if retire else key[1],[]).append(delta)
+        groups.setdefault(key[0] if retire or data else key[1],[]).append(delta)
         if name != "pass_both":
             cols = [change(old,prior),change(base,candidate),change(base,ctrl[-1]),*delta]
             print("|"+"|".join(map(str,key))+"|"+"|".join(f"{x:+.2f}" for x in cols)+f"|{name}|")
     print("\n"+" · ".join(f"{k} {v}" for k,v in counts.items()))
-    print(f"\n|{'Route' if retire else 'Op'}|Cells|Open Δ %|{label} Δ %|Sync Δ %|Total Δ %|")
+    print(f"\n|{'Route' if retire or data else 'Op'}|Cells|Open Δ %|{label} Δ %|Sync Δ %|Total Δ %|")
     print("|---"*6+"|")
     for op,rows in [*groups.items(),("All",sum(groups.values(),[]))]:
         print(f"|{op}|{len(rows)}|"+"|".join(f"{median(c):+.2f}" for c in zip(*rows))+"|")
@@ -57,9 +59,10 @@ if __name__ == "__main__":
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--small", action="store_true")
     mode.add_argument("--retire", action="store_true")
+    mode.add_argument("--data", action="store_true")
     args = cli.parse_args()
-    previous = load(args.previous, "eager" if args.retire else True)
+    previous = load(args.previous, "retire" if args.data else "eager" if args.retire else True)
     if args.small:
         previous = {k:v for k,v in previous.items() if k[-1] <= 1 << 20}
-    mode = "retire" if args.retire else "eager" if args.small else "pipeline"
-    compare(previous, load(args.current, mode), args.retire)
+    mode = "data" if args.data else "retire" if args.retire else "eager" if args.small else "pipeline"
+    compare(previous, load(args.current, mode), args.retire, args.data)

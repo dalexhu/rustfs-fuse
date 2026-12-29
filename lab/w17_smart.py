@@ -10,6 +10,8 @@ from w17_client import (PART, bucket, check_pending, collect, env, events, put,
 
 
 def compact_mode():
+    if os.getenv("W17_SMART") == "5":
+        return "w17-dsync"
     if os.getenv("W17_SMART") == "4":
         return "w17-wave"
     return "w17-minimal" if os.getenv("W17_SMART") == "3" else "w17-compact"
@@ -136,6 +138,9 @@ def bench(compact=False):
         variants = ("put","compact","minimal")
     if os.getenv("W17_SMART") == "4":
         variants = ("put", "minimal", "wave")
+    if os.getenv("W17_SMART") == "5":
+        variants = ("put","wave","dsync")
+        env["RFF_EDIT_TRACE"] = "1"
     traces = {}
     handles = {}
     model = bytearray(8*PART)
@@ -154,16 +159,22 @@ def bench(compact=False):
             for key in list(permutations(variants))[(rep+3*number)%6]:
                 events.seek(0, 2)
                 fd = handles[key]
+                pos = os.fstat(traces[key].fileno()).st_size
                 start = monotonic_ns()
                 assert os.pwrite(fd, b"x", offset) == 1
                 sync = monotonic_ns()
                 os.fsync(fd)
                 end = monotonic_ns()
                 traffic = collect()
+                if "dsync" in variants and key != "put":
+                    lines = os.pread(traces[key].fileno(), 65536, pos)
+                    event, = [s for s in lines.splitlines() if s.startswith(b"editing_ns ")]
+                    _, write, install = event.split()
+                    traffic.update(edit_ns=int(write),install_ns=int(install))
                 copied = traffic["copied"]
                 assert traffic["download"] == 0 and copied in (0, 7*PART, 59<<20), traffic
                 assert traffic["upload"] == len(model)-copied
-                if key in ("compact","minimal","wave"):
+                if key in ("compact","minimal","wave","dsync"):
                     assert copied == 59<<20, traffic
                 elif key == "smart":
                     trace = traces[key]
@@ -186,7 +197,7 @@ def bench(compact=False):
 
 
 if __name__ == "__main__":
-    compact = os.getenv("W17_SMART") in ("2","3","4")
+    compact = os.getenv("W17_SMART") in ("2","3","4","5")
     if os.environ["W17_MODE"] == "smoke":
         safety(compact)
         if compact:

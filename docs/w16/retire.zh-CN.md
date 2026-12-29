@@ -1,6 +1,6 @@
 # W16 · 小文件提交确认后的日志清理
 
-[English](retire.en.md) · [上轮六组回退](pipeline.zh-CN.md) · [逐组对照](retire-matched.md) · [完整分阶段结果](retire.md) · [样本](retire.jsonl.gz) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52424800211)
+[English](retire.en.md) · [上轮六组回退](pipeline.zh-CN.md) · [逐组对照](retire-matched.md) · [完整分阶段结果](retire.md) · [样本](retire.jsonl.gz) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52424800211) · [草稿同步](data.zh-CN.md)
 
 **46/48 组达标，门禁仍未通过。** 2026-12-29 UTC 原生复测中，上轮六组回退均回到预算内，其余 42 组中新增两组超限，均为 D1 直连 A、原文件 1 MiB。N1 和代理各 16 组均达标。同次运行的 eager 对照有四组超限。以 eager 为基准，48 组配对 p95 变化的中位数为确认加清理 −61.77%、fsync −3.67%、总耗时 −2.91%。直连 A 的总耗时变化中位数为 +9.36%。主机差异与尾延迟波动使我们无法将所有达标项归因于改动。
 

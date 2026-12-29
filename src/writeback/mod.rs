@@ -147,7 +147,7 @@ fn eager(size: u64) -> bool {
         && size <= MAX_READ
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("eager" | "retire")
+            Ok("eager" | "retire" | "data")
         )
 }
 
@@ -155,13 +155,22 @@ fn pipeline() -> bool {
     cfg!(feature = "lab-timing")
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("pipeline" | "eager" | "retire")
+            Ok("pipeline" | "eager" | "retire" | "data")
         )
 }
 
 fn snapshot(file: &File, size: usize) -> Result<Snapshot> {
     let start = Timer::start();
-    file.sync_all().map_err(local)?;
+    // Only the contents and length are used to recover a draft. Keep the
+    // file barrier before Sending and the independent directory barrier.
+    if cfg!(feature = "lab-timing")
+        && size <= MAX_READ as usize
+        && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("data")
+    {
+        file.sync_data().map_err(local)?;
+    } else {
+        file.sync_all().map_err(local)?;
+    }
     let synced = Timer::start();
     let mut bytes = vec![0; size];
     file.read_exact_at(&mut bytes, 0).map_err(local)?;
@@ -264,7 +273,13 @@ impl Workspace {
                     .split('/')
                     .peekable();
                 while let Some(part) = parts.next() {
-                    component(part.as_bytes()).map_err(|_| EINVAL)?;
+                    component(part.as_bytes()).map_err(|_| {
+                        eprintln!(
+                            "Unsupported object key {:?} in read-write namespace",
+                            obj.key
+                        );
+                        EINVAL
+                    })?;
                     if !path.is_empty() {
                         path.push('/')
                     }
@@ -272,6 +287,10 @@ impl Workspace {
                     let dir = parts.peek().is_some() || obj.key.ends_with('/');
                     if let Some(id) = self.paths.get(&path) {
                         if !dir || !self.node(*id)?.dir {
+                            eprintln!(
+                                "Object key {:?} conflicts with existing path {:?}",
+                                obj.key, path
+                            );
                             return Err(EEXIST);
                         }
                         continue;
@@ -603,8 +622,10 @@ impl Workspace {
             && n.size == n.base_size
             && n.changes.eligible(size)
             && self.store.lab_copy_enabled(&key)
-            && std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() == Ok("w17-wave")
-        {
+            && matches!(
+                std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref(),
+                Ok("w17-wave" | "w17-dsync")
+            ) {
             let mut dirty = n
                 .changes
                 .ranges(size, true, true)
@@ -773,7 +794,10 @@ impl Workspace {
             && intent.base.is_some()
             && n.base_size <= MAX_READ
             && size <= MAX_READ as usize
-            && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("retire")
+            && matches!(
+                std::env::var("RFF_SYNC_TRACE").as_deref(),
+                Ok("retire" | "data")
+            )
         {
             self.unlink_confirmed(id, intent, tag.clone())?;
             times.unlinked = true;
@@ -816,7 +840,7 @@ impl Workspace {
                 && let Ok(mode) = std::env::var("RFF_SYNC_TRACE")
                 && matches!(
                     mode.as_str(),
-                    "serial" | "overlap" | "journal" | "pipeline" | "eager" | "retire"
+                    "serial" | "overlap" | "journal" | "pipeline" | "eager" | "retire" | "data"
                 )
             {
                 let finish = started.ns();

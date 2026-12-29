@@ -20,6 +20,29 @@ class TailTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inconsistent phase timings"):
             matrix(records, journal="retire")
 
+    def test_data_requires_retire_control(self):
+        with gzip.open("docs/w16/data.jsonl.gz", "rt") as f:
+            records = [parse(line) for line in f]
+        rows = next(r["samples"] for r in records if r["op"] != "safety")
+        control = next(r for r in rows if r["variant"] == "retire")
+        control["policy"] = "data"
+        with self.assertRaisesRegex(ValueError, "unexpected journal mode"):
+            matrix(records, journal="data")
+
+    def test_edit_timings_bounded_by_write(self):
+        with open("docs/w17/dsync.jsonl") as f:
+            batch = parse(next(f))
+        fuse(batch, dsync=True)
+        for variant in ("wave", "dsync"):
+            row = next(r for r in batch["samples"] if r["variant"] == variant)
+            for field in ("edit_ns", "install_ns"):
+                old = row[field]
+                for bad in (0, row["ns"]):
+                    row[field] = bad
+                    with self.assertRaises(AssertionError):
+                        fuse(batch, dsync=True)
+                row[field] = old
+
     def test_wave_transfer(self):
         with open("docs/w17/wave.jsonl") as f:
             batch = parse(next(f))
