@@ -1,6 +1,6 @@
 [package]
 name = "rustfs-fuse"
-version = "0.2.0-alpha.2"
+version = "0.2.0-alpha.3"
 license = "Apache-2.0"
 description = "Linux FUSE client for RustFS S3 buckets"
 repository = "https://github.com/dalexhu/rustfs-fuse"
