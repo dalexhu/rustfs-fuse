@@ -17,6 +17,9 @@ methods = ("base","put","dsync") if full else ("put","dsync")
 bulk = os.getenv("W17_SMART")=="7"
 if bulk:
     methods += ("bulk",)
+local = os.getenv("W17_SMART")=="8"
+if local:
+    methods = ("bulk","wide","whole")
 
 
 def sample(stage, stop, peak):
@@ -35,6 +38,9 @@ with ExitStack() as stack:
         assert put(method, bytes(body)) == 200
         env["RFF_BATCH_READ"] = str(int(method=="bulk"))
         env["RUSTFS_FUSE_LAB_COPY"] = "w17-"+("dsync" if method=="bulk" else method)
+        if method in ("wide","whole"):
+            env["RFF_BATCH_READ"]="wide"
+            env["RUSTFS_FUSE_LAB_COPY"]="w17-dsync" if method=="wide" else "w17-put"
         mount, stage, proc = stack.enter_context(session(binary=BASE if method=="base" else "/client"))
         paths[method] = mount/method,stage,proc
     sleep(.1)
@@ -73,7 +79,7 @@ with ExitStack() as stack:
             assert peak[0] >= len(body) and rss>0
             traffic = collect()
             assert traffic["download"] == len(body), traffic
-            assert traffic["upload"] == (5<<20 if method in ("dsync","bulk") else len(body)), traffic
+            assert traffic["upload"] == (5<<20 if method in ("dsync","bulk","wide") else len(body)), traffic
             assert traffic["copied"] + traffic["upload"] == len(body)
             assert read(method) == body
             check_pending()

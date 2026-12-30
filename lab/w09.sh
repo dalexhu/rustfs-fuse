@@ -18,7 +18,7 @@ config=w05.conf
 if [[ $suite == w15 || $suite == w16 ]]; then config=w15.conf; fi
 if [[ $suite == w17client ]]; then config=w17_client.conf; fi
 sed "s/127.0.0.1:9000/127.0.0.1:$target/" "$config" > "$MC_CONFIG_DIR/count.conf"
-if [[ $suite == w16 && ${W16_POLICY:-} =~ ^(barrier|buffered)$ ]]; then
+if [[ $suite == w16 && ${W16_POLICY:-} =~ ^(barrier|buffered|linked)$ ]]; then
   sed -i.bak 's/\$uri/\$uri \$upstream_header_time \$upstream_response_time/' "$MC_CONFIG_DIR/count.conf"
 fi
 if [[ $suite == w16 && $W16_GROUP == safety ]]; then
@@ -30,10 +30,20 @@ if [[ $suite == w16 && $W16_GROUP == safety ]]; then
 fi
 docker run -d --label "$label" --network "container:$gateway" -v "$counts:/counts" \
   -v "$MC_CONFIG_DIR/count.conf:/etc/nginx/nginx.conf:ro" "$proxy" >/dev/null
-worker=$(docker run -d --platform linux/amd64 --label "$label" --tmpfs /scratch:size=2m,mode=1777 --device /dev/fuse --cap-add SYS_ADMIN \
+platform=linux/amd64
+arm_mount=()
+if [[ ${RFF_ARM_TRIAL:-} == 1 ]]; then
+  [[ $suite == w16 || ( $suite == w17client && $W17_SMART == 8 ) ]]
+  platform=linux/arm64
+  if [[ $suite == w16 && ${RFF_ARM_VOLUME:-} == 1 ]]; then
+    stage_volume=$(docker volume create --label "$label")
+    arm_mount=(-v "$stage_volume:/arm-stage" -e TMPDIR=/arm-stage)
+  fi
+fi
+worker=$(docker run -d --platform "$platform" "${arm_mount[@]}" --label "$label" --tmpfs /scratch:size=2m,mode=1777 --device /dev/fuse --cap-add SYS_ADMIN \
   --security-opt apparmor=unconfined --network "container:$gateway" \
   -v "$counts:/counts:ro" -v "$PWD:/lab:ro" -v "$pkg:/pkg:ro" \
-  -e RFF_VERIFY_ALL=1 -e BUCKET -e READER -e READER_SECRET "${routes[@]}" "${RFF_TEST_IMAGE:-local/rff-w89:dev}" sleep infinity)
+  -e RFF_VERIFY_ALL=1 -e RFF_ARM_TRIAL -e BASE_DIGEST -e BUCKET -e READER -e READER_SECRET "${routes[@]}" "${RFF_TEST_IMAGE:-local/rff-w89:dev}" sleep infinity)
 version=0.2.0-alpha.1
 digest=755fbe1d3a20b6d642b8e5cf430746cdfd8f21b16973ff51e62bba3dfab7b666
 if [[ -n ${W11_SHA256:-} ]]; then
@@ -41,6 +51,24 @@ if [[ -n ${W11_SHA256:-} ]]; then
   version=0.2.0-alpha.2
   digest=$W11_SHA256
 fi
+if [[ ${RFF_ARM_TRIAL:-} == 1 ]]; then
+  version=0.2.0-alpha.2
+  [[ $BASE_DIGEST =~ ^[a-f0-9]{64}$ ]]
+  docker exec -u 0 -e BASE_DIGEST "$worker" sh -ec '
+    test "$(uname -m)" = aarch64
+    if [ "${TMPDIR:-}" = /arm-stage ]; then
+      chown tester /arm-stage
+      chmod 700 /arm-stage
+      fs=$(stat -f -c %T /arm-stage)
+      test "$fs" != tmpfs && test "$fs" != overlayfs || exit 1
+      echo "stage volume $fs"
+    fi
+    echo "$BASE_DIGEST  /pkg/base" | sha256sum -c -
+    install -m755 /pkg/base /client
+    install -m755 /pkg/base /tmp/arm-base
+    /client --version | grep -Fx "rustfs-fuse 0.2.0-alpha.2"
+  '
+else
 docker exec -u 0 -e version="$version" -e digest="$digest" "$worker" sh -ec '
   cd /pkg
   echo "$digest  rustfs-fuse-v$version-linux-x86_64.tar.gz" | sha256sum -c -
@@ -51,6 +79,7 @@ docker exec -u 0 -e version="$version" -e digest="$digest" "$worker" sh -ec '
   ln -s "/tmp/rustfs-fuse-v$version-linux-x86_64/rustfs-fuse" /client
   /client --version | grep -Fx "rustfs-fuse $version"
 '
+fi
 check() {
   docker exec -u tester "$worker" timeout 360 python3 -Bu "/lab/$1.py" "$2"
 }
@@ -73,7 +102,7 @@ if [[ $suite == w17client ]]; then
     rm /client
     install -m755 /pkg/w17 /client
   '
-  if [[ ${W17_SMART:-} =~ ^[67]$ ]]; then
+  if [[ ${W17_SMART:-} =~ ^[678]$ ]]; then
     FUSE_CYCLE=1 python3 -Bu server_host.py "$run" "$route" "$gateway" "$W17_MODE" "$W17_ROUND" \
       docker exec -i -u tester -e W17_SMART -e W17_MODE -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" \
       timeout 1800 python3 -Bu /lab/edit_cycle.py

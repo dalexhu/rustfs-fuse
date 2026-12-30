@@ -20,10 +20,15 @@ if not __debug__ or os.getuid() == 0:
 BASE = "/tmp/rustfs-fuse-v0.2.0-alpha.2-linux-x86_64/rustfs-fuse"
 
 
+if os.getenv("RFF_ARM_TRIAL")=="1":
+    BASE = "/tmp/arm-base"
+    DIGEST = os.environ["BASE_DIGEST"]
+
+
 def save_pair(op, size, rep, number, route, storage=False):
     key = f"bench-{op}-{size}-{rep}"
     original = b"a" * (size - 1) + b"\n"
-    control = {"buffered":"barrier","barrier":"direct","direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(os.environ["RFF_SYNC_TRACE"], "serial")
+    control = {"linked":"buffered","buffered":"barrier","barrier":"direct","direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(os.environ["RFF_SYNC_TRACE"], "serial")
     order = list(permutations(("base", control, "w16")))[(rep + 3*number) % 6]
     if storage:
         order = ("disk","ram") if (rep+number)%2 else ("ram","disk")
@@ -31,8 +36,8 @@ def save_pair(op, size, rep, number, route, storage=False):
         assert put(key, original) == 200
         mode = control if variant == control else os.environ["RFF_SYNC_TRACE"]
         env["RFF_SYNC_TRACE"] = mode
-        env["RFF_OPEN_TRACE"] = str(int(control in ("paired","direct","barrier")))
-        env["RFF_BARRIER_TRACE"] = str(int(control in ("direct","barrier")))
+        env["RFF_OPEN_TRACE"] = str(int(control in ("paired","direct","barrier","buffered")))
+        env["RFF_BARRIER_TRACE"] = str(int(control in ("direct","barrier","buffered")))
         with tempfile.TemporaryFile() as trace:
             binary = BASE if variant == "base" else "/client"
             with session(binary=binary, stderr=trace, stage_parent="/scratch" if storage and variant=="ram" else None) as (mnt, stage, proc):
@@ -43,7 +48,7 @@ def save_pair(op, size, rep, number, route, storage=False):
                 trace.seek(0)
                 line, = [r.decode().split() for r in trace if r.startswith(b"sync_ns ")]
                 assert line[:2] == ["sync_ns", mode]
-                if control in ("direct","barrier"):
+                if control in ("direct","barrier","buffered"):
                     trace.seek(0)
                     dirs = [int(r.split()[1]) for r in trace if r.startswith(b"dir_ns ")]
                     assert len(dirs)==3,dirs
@@ -52,7 +57,7 @@ def save_pair(op, size, rep, number, route, storage=False):
                         trace.seek(0)
                         first, = [r.split() for r in trace if r.startswith(b"editing_ns ")]
                         row["first"] = list(map(int,first[1:]))
-                if control in ("paired","direct","barrier") and op != "byte":
+                if control in ("paired","direct","barrier","buffered") and op != "byte":
                     trace.seek(0)
                     rec, = [r.split() for r in trace if r.startswith(b"open_ns ")]
                     row["opening"] = dict(zip(("remote","temp","overlap","install"),map(int,rec[1:]),strict=True))
@@ -61,7 +66,7 @@ def save_pair(op, size, rep, number, route, storage=False):
                 row["trace"] = dict(zip(names, map(int, line[2:]), strict=True))
         assert status(client.delete_object, Key=key) == 204
         target = row["roles"]["target"]
-        if control in ("direct","barrier"):
+        if control in ("direct","barrier","buffered"):
             row["upstream_ms"] = target.pop("upstream_ms")
         skip = variant != "base" and op != "byte"
         assert target["download"] == (0 if skip else size), target
@@ -166,7 +171,20 @@ def safety():
 
 if __name__ == "__main__":
     group = os.environ["W16_GROUP"]
-    if group == "storage":
+    if group=="extended":
+        assert os.environ["RFF_ARM_TRIAL"]=="1" and os.environ["RFF_SYNC_TRACE"]=="linked"
+        assert os.environ["BENCH_ROUTE"]=="N1"
+        for rep in range(123):
+            save_pair("empty",4096,rep,2,"N1")
+    elif group=="local":
+        route=os.environ["BENCH_ROUTE"]
+        assert os.environ["RFF_ARM_TRIAL"]=="1" and os.environ["RFF_SYNC_TRACE"]=="linked"
+        cases={"N1":[("empty",MIB,1),("empty",4096,2),("rewrite",4096,1)],
+               "A":[("byte",MIB,2),("rewrite",4096,1)]}
+        for op,size,n in cases[route]:
+            for rep in range(33):
+                save_pair(op,size,rep,n,route)
+    elif group == "storage":
         assert os.environ["W16_MODE"] == "smoke" and os.environ["RFF_SYNC_TRACE"]=="direct"
         route = os.environ["BENCH_ROUTE"]
         assert route in ("A","proxy")

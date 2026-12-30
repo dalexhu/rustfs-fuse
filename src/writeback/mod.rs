@@ -147,7 +147,14 @@ fn eager(size: u64) -> bool {
         && size <= MAX_READ
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("eager" | "retire" | "data" | "paired" | "direct" | "barrier" | "buffered")
+            Ok("eager"
+                | "retire"
+                | "data"
+                | "paired"
+                | "direct"
+                | "barrier"
+                | "buffered"
+                | "linked")
         )
 }
 
@@ -162,7 +169,8 @@ fn pipeline() -> bool {
                 | "paired"
                 | "direct"
                 | "barrier"
-                | "buffered")
+                | "buffered"
+                | "linked")
         )
 }
 
@@ -214,7 +222,7 @@ fn snapshot(file: &File, size: usize) -> Result<Snapshot> {
         && size <= MAX_READ as usize
         && matches!(
             std::env::var("RFF_SYNC_TRACE").as_deref(),
-            Ok("data" | "direct" | "barrier" | "buffered")
+            Ok("data" | "direct" | "barrier" | "buffered" | "linked")
         )
     {
         file.sync_data().map_err(local)?;
@@ -234,12 +242,35 @@ fn snapshot(file: &File, size: usize) -> Result<Snapshot> {
 }
 
 #[cfg(feature = "lab-multipart")]
-fn window_snapshot(file: &File, size: usize, lo: usize, hi: usize) -> Result<Snapshot> {
-    use sha2::{Digest, Sha256};
+fn window_snapshot(
+    file: &File,
+    size: usize,
+    lo: usize,
+    hi: usize,
+    parallel: bool,
+) -> Result<Snapshot> {
     if lo >= hi || hi > size {
         return Err(EIO);
     }
+    if parallel {
+        // The FUSE callback owns this draft until both operations finish.
+        // Neither Sending nor any network mutation may precede the barrier.
+        return std::thread::scope(|scope| {
+            let sync = std::thread::Builder::new()
+                .spawn_scoped(scope, || file.sync_all())
+                .map_err(local)?;
+            let draft = hash_window(file, size, lo, hi);
+            sync.join().map_err(|_| EIO)?.map_err(local)?;
+            draft
+        });
+    }
     file.sync_all().map_err(local)?;
+    hash_window(file, size, lo, hi)
+}
+
+#[cfg(feature = "lab-multipart")]
+fn hash_window(file: &File, size: usize, lo: usize, hi: usize) -> Result<Snapshot> {
+    use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     let mut block = vec![0; MAX_READ as usize];
     let mut bytes = Vec::with_capacity(hi - lo);
@@ -488,6 +519,12 @@ impl Workspace {
         n.changed(0);
         Ok(())
     }
+    fn wide_reads(&self) -> bool {
+        cfg!(feature = "lab-multipart")
+            && self.store.identity().0.trim_end_matches('/') == "http://127.0.0.1:9080"
+            && self.store.identity().1.starts_with("rff-")
+            && std::env::var("RFF_BATCH_READ").as_deref() == Ok("wide")
+    }
     fn stage(&mut self, id: u64) -> Result<()> {
         let n = self.node(id)?;
         if n.dir {
@@ -532,7 +569,10 @@ impl Workspace {
             if let Some(body) = first {
                 return f.write_all_at(&body, 0).map_err(local);
             }
-            let (width, chunk) = if cfg!(feature = "lab-multipart")
+            let (width, chunk) = if self.wide_reads() && n.size >= 16 * MAX_READ {
+                // One request at a time retains the existing 16 MiB batch cap.
+                (1, 16 * MAX_READ)
+            } else if cfg!(feature = "lab-multipart")
                 && self.store.identity().0.trim_end_matches('/') == "http://127.0.0.1:9080"
                 && self.store.identity().1.starts_with("rff-")
                 && std::env::var("RFF_BATCH_READ").as_deref() == Ok("1")
@@ -711,7 +751,8 @@ impl Workspace {
         };
         #[cfg(not(feature = "lab-multipart"))]
         let window: Option<(usize, usize)> = None;
-        let prepare = window.is_some() || (pipeline() && n.key == key);
+        let wide = self.wide_reads() && size >= 16 * MAX_READ as usize && n.key == key;
+        let prepare = window.is_some() || (pipeline() && n.key == key) || wide;
         let overlap = cfg!(feature = "lab-timing")
             && n.key == key
             && (prepare || size <= MAX_READ as usize)
@@ -765,7 +806,7 @@ impl Workspace {
                             && small_base
                             && matches!(
                                 std::env::var("RFF_SYNC_TRACE").as_deref(),
-                                Ok("paired" | "barrier" | "buffered")
+                                Ok("paired" | "barrier" | "buffered" | "linked")
                             )
                         {
                             let (draft, temp) = paired_snapshot(
@@ -780,7 +821,8 @@ impl Workspace {
                         }
                         #[cfg(feature = "lab-multipart")]
                         let mut draft = match window {
-                            Some((lo, hi)) => window_snapshot(&file, size, lo, hi)?,
+                            Some((lo, hi)) => window_snapshot(&file, size, lo, hi, wide)?,
+                            None if wide => window_snapshot(&file, size, 0, size, true)?,
                             None => snapshot(&file, size)?,
                         };
                         #[cfg(not(feature = "lab-multipart"))]
@@ -889,7 +931,7 @@ impl Workspace {
             && size <= MAX_READ as usize
             && matches!(
                 std::env::var("RFF_SYNC_TRACE").as_deref(),
-                Ok("retire" | "data" | "paired" | "direct" | "barrier" | "buffered")
+                Ok("retire" | "data" | "paired" | "direct" | "barrier" | "buffered" | "linked")
             )
         {
             self.unlink_confirmed(id, intent, tag.clone())?;
@@ -944,6 +986,7 @@ impl Workspace {
                         | "direct"
                         | "barrier"
                         | "buffered"
+                        | "linked"
                 )
             {
                 let finish = started.ns();
@@ -1277,10 +1320,12 @@ mod tests {
         let data: Vec<_> = (0..2 * MAX_READ + 37).map(|i| (i % 251) as u8).collect();
         f.write_all_at(&data, 0).unwrap();
         let lo = MAX_READ as usize - 2;
-        let snap = window_snapshot(&f, data.len(), lo, lo + 9).unwrap();
-        assert_eq!(snap.bytes, &data[lo..lo + 9]);
-        assert_eq!(snap.digest.unwrap(), journal::digest(&data));
-        assert!(window_snapshot(&f, data.len() + 1, lo, lo + 9).is_err());
+        for parallel in [false, true] {
+            let snap = window_snapshot(&f, data.len(), lo, lo + 9, parallel).unwrap();
+            assert_eq!(snap.bytes, &data[lo..lo + 9]);
+            assert_eq!(snap.digest.unwrap(), journal::digest(&data));
+            assert!(window_snapshot(&f, data.len() + 1, lo, lo + 9, parallel).is_err());
+        }
     }
     // Withhold every reply until all three checks arrive. A serial implementation
     // times out. Deny HEAD and tagging together to check error precedence.

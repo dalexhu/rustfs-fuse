@@ -112,9 +112,9 @@ def extract(root):
 TRACE = "sync read hash guards prepare intent put ack finish".split()
 
 
-def sample(row, meta, size, rep, variant, phases=False, journal=False):
+def sample(row, meta, size, rep, variant, phases=False, journal=False, *, base_digest=DIGEST):
     fields = "run route round variant digest op size rep roles ns rss_kib stage_bytes verified logical"
-    if journal in ("barrier","buffered"):
+    if journal in ("barrier","buffered","linked"):
         fields += " upstream_ms"
         h,r = row["upstream_ms"]
         require(all(type(x) is int for x in (h,r)) and 0<=h<=r, "invalid PUT upstream")
@@ -123,9 +123,9 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
         if journal:
             fields += " policy"
             mode = journal if isinstance(journal, str) else "journal"
-            require(row.get("policy") == (variant if variant in ("serial","eager","retire","data","paired","direct","barrier") else mode),
+            require(row.get("policy") == (variant if variant in ("serial","eager","retire","data","paired","direct","barrier","buffered") else mode),
                     "unexpected journal mode")
-        if journal in ("barrier","buffered"):
+        if journal in ("barrier","buffered","linked"):
             fields += " dirs"
             a,b,c = row["dirs"]
             require(all(type(x) is int and x>0 for x in (a,b,c)) and
@@ -137,7 +137,7 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
                         and w+i<=row["ns"]["write"], "invalid first write")
             else:
                 require(a<=row["opening"]["install"], "invalid open directory sync")
-        if journal in ("direct","barrier","buffered") and meta["op"] != "byte":
+        if journal in ("direct","barrier","buffered","linked") and meta["op"] != "byte":
             fields += " opening"
             o = row["opening"]
             require(set(o) == {"remote","temp","overlap","install"} and
@@ -148,7 +148,7 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
         require(set(t) == set(TRACE) and all(type(x) is int and x >= 0 for x in t.values()),
                 "invalid sync trace")
         local = t["sync"] + t["read"] + t["hash"]
-        lower = (local + t["guards"] if variant == "serial" or (journal not in ("pipeline","eager","retire","data","paired","direct","barrier","buffered") and (journal or row["verified"] > MIB))
+        lower = (local + t["guards"] if variant == "serial" or (journal not in ("pipeline","eager","retire","data","paired","direct","barrier","buffered","linked") and (journal or row["verified"] > MIB))
                  else max(local, t["guards"]))
         require(t["prepare"] >= lower and min(t["put"], t["guards"], t["intent"], t["ack"], t["finish"]) > 0
                 and sum(t[k] for k in TRACE[4:]) <= row["ns"]["sync"], "inconsistent phase timings")
@@ -156,7 +156,7 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False):
     op = meta["op"]
     require(all(row[k] == meta[k] for k in ("run", "route", "round", "op")) and
             (row["variant"], row["size"], row["rep"]) == (variant, size, rep)
-            and row["digest"] == (DIGEST if variant == "base" else meta["digest"]),
+            and row["digest"] == (base_digest if variant == "base" else meta["digest"]),
             "wrong pair, order or binary")
     logical = {"empty": 0, "short": 4096, "rewrite": size, "byte": 1}[op]
     length = size if op == "byte" else logical

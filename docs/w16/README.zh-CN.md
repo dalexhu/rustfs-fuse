@@ -1,6 +1,6 @@
 # W16 · Linux FUSE 截断覆盖保存
 
-[English](README.md) · [Alpha.3 规划](../v0.2.0-alpha.3.zh-CN.md) · [W15 基线](../w15/README.zh-CN.md) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52400388265) · [并发检查复验](guards.zh-CN.md) · [本地日志](journal.zh-CN.md) · [预写意图与并发读取](pipeline.zh-CN.md) · [确认后清理](retire.zh-CN.md) · [草稿同步](data.zh-CN.md) · [并行同步](paired.zh-CN.md) · [打开尾延迟](direct.zh-CN.md) · [首次写入、目录同步与 PUT](barrier.zh-CN.md)
+[English](README.md) · [Alpha.3 规划](../v0.2.0-alpha.3.zh-CN.md) · [W15 基线](../w15/README.zh-CN.md) · [原生运行](https://github.com/dalexhu/rustfs-fuse/actions/runs/52400388265) · [并发检查复验](guards.zh-CN.md) · [本地日志](journal.zh-CN.md) · [预写意图与并发读取](pipeline.zh-CN.md) · [确认后清理](retire.zh-CN.md) · [草稿同步](data.zh-CN.md) · [并行同步](paired.zh-CN.md) · [打开尾延迟](direct.zh-CN.md) · [首次写入、目录同步与 PUT](barrier.zh-CN.md) · [ARM64 · 首次写日志与目录同步](arm.zh-CN.md)
 
 **2026-12-28 UTC 性能门槛未通过。** 15 个原生作业均执行完成，30 个环境均确认清理。正确性和流量检查通过。下载后独立核对发现，按路由、操作、大小、轮次划分的 72 个单元格中 **7 个**超出 10% 延迟预算。本轮工作流只运行测试负载，作业成功不能作为发布放行依据。
 

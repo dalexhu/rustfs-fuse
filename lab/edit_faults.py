@@ -153,6 +153,8 @@ if __name__=="__main__":
     from w17_smart import compact_edges
     os.environ["W17_SMART"]="5"
     compact_edges()
+    if os.getenv("W17_SMART_ORIG")=="8":
+        env["RFF_BATCH_READ"]="wide"
     if os.getenv("W17_SMART_ORIG")=="7":
         env["RFF_BATCH_READ"]="1"
     with ThreadingHTTPServer(("127.0.0.1",9093),Fault) as server:

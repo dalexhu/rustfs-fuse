@@ -1,6 +1,6 @@
 # W17 · Conditional multipart copy for an in-place edit
 
-[简体中文](README.zh-CN.md) · [Plan](../v0.2.0-alpha.3.en.md) · [FUSE baseline](../w15/README.md) · [S3 preconditions](../w08/README.md) · [FUSE experiment](client.en.md) · [Commit selection](smart.en.md) · [Compact ranges](compact.en.md) · [Batch checkpoints](wave.en.md) · [First edit](dsync.en.md) · [Repeated trials](stability.en.md) · [Complete edits](cycle.en.md) · [Larger reads and orphan cleanup](bulk.en.md)
+[简体中文](README.zh-CN.md) · [Plan](../v0.2.0-alpha.3.en.md) · [FUSE baseline](../w15/README.md) · [S3 preconditions](../w08/README.md) · [FUSE experiment](client.en.md) · [Commit selection](smart.en.md) · [Compact ranges](compact.en.md) · [Batch checkpoints](wave.en.md) · [First edit](dsync.en.md) · [Repeated trials](stability.en.md) · [Complete edits](cycle.en.md) · [Larger reads and orphan cleanup](bulk.en.md) · [ARM64 · Direct commits and network cost](arm.en.md)
 
 The question was whether RustFS 1.1.0 can rebuild the same key from seven conditional range copies and one uploaded part without accepting a stale source or replacing a newer object. This report covers an isolated S3 experiment. It does not establish Rust client recovery, FUSE save latency, physical disk cost or multi-host safety.
 

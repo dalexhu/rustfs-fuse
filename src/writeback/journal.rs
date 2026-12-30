@@ -56,7 +56,9 @@ fn private(path: &Path) -> io::Result<File> {
         .open(path)
 }
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    let dir = File::open(dir)?;
+    sync_parent(&File::open(dir)?)
+}
+fn sync_parent(dir: &File) -> io::Result<()> {
     let timer = (cfg!(feature = "lab-timing")
         && std::env::var("RFF_BARRIER_TRACE").as_deref() == Ok("1"))
     .then(std::time::Instant::now);
@@ -120,9 +122,27 @@ fn replace_record(dir: &Path, id: u64, record: &Intent, flags: i32, trace: bool)
 // The guard future may reject the edit. Never install Sending until it succeeds.
 pub(super) struct Prepared {
     temp: PathBuf,
+    #[cfg(feature = "lab-timing")]
+    anonymous: Option<File>,
 }
 
 impl Prepared {
+    #[cfg(feature = "lab-timing")]
+    fn unnamed(dir: &Path, bytes: &[u8]) -> Result<Self> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_TMPFILE)
+            .open(dir)
+            .map_err(local)?;
+        file.write_all(bytes).map_err(local)?;
+        file.sync_data().map_err(local)?;
+        Ok(Self {
+            temp: PathBuf::new(),
+            anonymous: Some(file),
+        })
+    }
+
     pub(super) fn sync(dir: &Path, id: u64, record: &mut Intent, hash: String) -> Result<Self> {
         record.phase = Phase::Sending;
         record.sha256 = Some(hash);
@@ -130,6 +150,12 @@ impl Prepared {
     }
 
     pub(super) fn write(dir: &Path, id: u64, record: &Intent) -> Result<Self> {
+        #[cfg(feature = "lab-timing")]
+        if record.phase == Phase::Editing
+            && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("linked")
+        {
+            return Self::unnamed(dir, &serde_json::to_vec(record).map_err(|_| EIO)?);
+        }
         let temp = dir.join(format!("{id}.next"));
         // O_DSYNC covers the bytes and length of the private journal.
         // Keep the rename and directory barrier in install.
@@ -149,12 +175,19 @@ impl Prepared {
             private(&temp)
         }
         .map_err(local)?;
-        let pending = Self { temp };
+        let pending = Self {
+            temp,
+            #[cfg(feature = "lab-timing")]
+            anonymous: None,
+        };
         file.write_all(&serde_json::to_vec(record).map_err(|_| EIO)?)
             .map_err(local)?;
         // Isolate buffered write followed by fdatasync from O_DSYNC.
         if cfg!(feature = "lab-timing")
-            && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("buffered")
+            && matches!(
+                std::env::var("RFF_SYNC_TRACE").as_deref(),
+                Ok("buffered" | "linked")
+            )
         {
             file.sync_data().map_err(local)?;
         } else if !direct {
@@ -164,6 +197,29 @@ impl Prepared {
     }
 
     pub(super) fn install(mut self, dir: &Path, id: u64) -> Result<()> {
+        #[cfg(feature = "lab-timing")]
+        if let Some(file) = self.anonymous.take() {
+            use std::{ffi::CString, os::fd::AsRawFd};
+            let parent = File::open(dir).map_err(local)?;
+            let src =
+                CString::new(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(|_| EIO)?;
+            let name = CString::new(format!("{id}.json")).map_err(|_| EIO)?;
+            // SAFETY: both paths and descriptors remain live. Only follow the
+            // kernel fd link. linkat refuses to replace an existing intent.
+            if unsafe {
+                libc::linkat(
+                    libc::AT_FDCWD,
+                    src.as_ptr(),
+                    parent.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::AT_SYMLINK_FOLLOW,
+                )
+            } != 0
+            {
+                return Err(local(io::Error::last_os_error()));
+            }
+            return sync_parent(&parent).map_err(local);
+        }
         fs::rename(&self.temp, dir.join(format!("{id}.json"))).map_err(local)?;
         self.temp.clear();
         sync_dir(dir).map_err(local)
@@ -235,6 +291,17 @@ impl Workspace {
             }
             #[cfg(feature = "lab-timing")]
             if record.base.is_some() && n.base_size <= MAX_READ {
+                if std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("linked") {
+                    let start = std::time::Instant::now();
+                    let prepared = Prepared::write(&self.root, id, &record)?;
+                    let write = start.elapsed().as_nanos();
+                    prepared.install(&self.root, id)?;
+                    if std::env::var("RFF_BARRIER_TRACE").as_deref() == Ok("1") {
+                        let install = start.elapsed().as_nanos() - write;
+                        eprintln!("editing_ns {write} {install}");
+                    }
+                    return Ok(());
+                }
                 let barrier = matches!(
                     std::env::var("RFF_SYNC_TRACE").as_deref(),
                     Ok("barrier" | "buffered")
@@ -496,6 +563,26 @@ pub async fn recover(root: PathBuf, out: PathBuf, store: Option<S3Store>) -> io:
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "lab-timing")]
+    #[test]
+    fn first_link_is_private_and_never_replaces_an_existing_intent() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let first = match Prepared::unnamed(dir, b"first") {
+            Err(EOPNOTSUPP) => return,
+            other => other.unwrap(),
+        };
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+        drop(Prepared::unnamed(dir, b"abandoned").unwrap());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+        first.install(dir, 7).unwrap();
+        let next = Prepared::unnamed(dir, b"next").unwrap();
+        assert_eq!(next.install(dir, 7), Err(EEXIST));
+        let p = dir.join("7.json");
+        assert_eq!(fs::read(&p).unwrap(), b"first");
+        assert_eq!(fs::metadata(p).unwrap().mode() & 0o777, 0o600);
+    }
+
     #[test]
     fn abandoned_preparation_keeps_editing_record() {
         let temp = tempfile::tempdir().unwrap();
