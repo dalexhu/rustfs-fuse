@@ -17,7 +17,7 @@ LAYOUTS = ("single","ram","memory","ram4","volumes")
 
 
 def early(b):
-    guard = b["kind"]=="guard"
+    guard = b["kind"] in ("guard","pool")
     def tail95(values):
         if guard:
             assert len(values)==60
@@ -28,7 +28,8 @@ def early(b):
     checks = ["PASS successful PUT backends 1"] if route=="A" else []
     assert b["checks"]==checks+[f"PASS {route} complete, no remaining mounts","PASS cleanup "+b["run"]]
     assert len(b["samples"])==(189 if guard else 99)
-    groups = {"linked":[],"w16":[],"early":[]}
+    candidate="pool" if b["kind"]=="pool" else "w16"
+    groups = {"linked":[],candidate:[],"early":[]}
     for i,row in enumerate(b["samples"]):
         rep,pos = divmod(i,3)
         name = list(permutations(groups))[rep%6][pos]
@@ -42,7 +43,7 @@ def early(b):
         line(route,"guard" if guard else b["kind"][-1],"sha256" if name=="w16" else name,
              tail95([r["trace"]["put"] for r in g])/1e6,
              tail95([r["ns"]["sync"] for r in g])/1e6,tail(g)/1e6,
-             *(100*(tail(g)/tail(groups[k])-1) for k in ("linked","w16")),
+             *(100*(tail(g)/tail(groups[k])-1) for k in ("linked",candidate)),
              slow["ns"]["open"]/1e6,slow["trace"]["put"]/1e6,slow["upstream_ms"][1],
              sum(slow["dirs"])/1e6)
 

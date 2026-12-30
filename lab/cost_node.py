@@ -11,6 +11,7 @@ import time
 server = Path("/proc/1")
 assert __debug__ and server.joinpath("comm").read_text().strip()=="rustfs"
 device = sys.argv[1].split(":")
+roles=len(sys.argv)>2
 trace = None
 
 
@@ -22,7 +23,7 @@ def switch(enabled):
     global trace
     if enabled:
         assert not attached() and trace is None
-        trace = subprocess.Popen(["strace","-ff","-qq","-ttt","-T","-e","signal=none",
+        trace = subprocess.Popen(["strace",*(["-y"] if roles else []),"-ff","-qq","-ttt","-T","-e","signal=none",
                                   "-e","trace=fsync,fdatasync,syncfs,msync","-o","/tmp/barrier","-p","1"])
     elif trace:
         trace.terminate()
@@ -61,8 +62,11 @@ def barriers():
             if not re.search(r"(?:fsync|fdatasync|syncfs|msync)\(",line):
                 continue
             m=re.fullmatch(r"(\d+\.\d+) (fsync|fdatasync|syncfs|msync)\(.*\)\s+= 0 <(\d+\.\d+)>",line)
-            assert m, "incomplete or failed sync: " + line[:125]
+            assert m, "incomplete or failed sync"
             intervals.append([int(Decimal(m[1])*10**6),int(Decimal(m[3])*10**6),m[2]])
+            if roles:
+                from sync_role import classify
+                intervals[-1].append(classify(line))
     return intervals
 
 

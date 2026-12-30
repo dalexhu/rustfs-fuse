@@ -35,6 +35,7 @@ with ExitStack() as stack:
         stack.callback(p.kill)
         return p
 
+    roles=os.getenv("RFF_ROLES")=="1"
     monitors=[]
     probes=[]
     device=None
@@ -52,7 +53,8 @@ with ExitStack() as stack:
         probes.append(start(["docker","run","--rm","-i","--label",f"rff.run={run}",
                              "--network","none","--pid","container:"+node,"--user","10001:10001",
                              "--tmpfs","/tmp:rw,size=32m","-v",os.getcwd()+"/cost_node.py:/probe.py:ro",
-                             "local/rff-editor:dev","python3","-Bu","/probe.py",disk]))
+                             *(["-v",os.getcwd()+"/sync_role.py:/sync_role.py:ro"] if roles else []),
+                             "local/rff-editor:dev","python3","-Bu","/probe.py",disk,*(["roles"] if roles else [])]))
     worker=start(command)
     rows=[]
     for mode in (("control","trace") if number=="1" else ("trace","control")):
@@ -84,5 +86,7 @@ with ExitStack() as stack:
         assert abs(t1-t0-row["ns"]/1000)<1000
         for node,spans in zip(row["nodes"],events,strict=True):
             node["sync"]=[[max(0,start-t0),min(t1,start+duration)-t0,kind]
-                          for start,duration,kind in spans if start<t1 and start+duration>t0]
+                          for start,duration,kind,*_ in spans if start<t1 and start+duration>t0]
+            if roles:
+                node["roles"]=[role for start,duration,_,role in spans if start<t1 and start+duration>t0]
         print(json.dumps(row,separators=(",",":")))

@@ -155,6 +155,8 @@ if __name__=="__main__":
     compact_edges()
     if os.getenv("W17_SMART_ORIG") in ("reuse","park"):
         env["RFF_BATCH_READ"]=os.environ["W17_SMART_ORIG"]
+    if os.getenv("W17_SMART_ORIG")=="aligned":
+        env.update(RFF_BATCH_READ="park",RFF_ALIGN_PART="8")
     if os.getenv("W17_SMART_ORIG")=="9":
         env["RFF_BATCH_READ"]="parallel"
     if os.getenv("W17_SMART_ORIG")=="8":

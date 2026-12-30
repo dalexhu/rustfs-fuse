@@ -99,10 +99,12 @@ def w16(b):
                  *(100*(total(name)/total(ref)-1) for ref in variants[:2]))
 
 
-def w17(b, cross=False, *, reuse=False, park=False):
+def w17(b, cross=False, *, reuse=False, park=False, aligned=False):
     faults(b)
     methods = ("bulk","parallel","read16","wide") if cross else METHODS
-    if park:
+    if aligned:
+        methods = ("park","aligned")
+    elif park:
         methods = ("reuse","park")
     elif reuse:
         methods = ("bulk","reuse")
@@ -110,7 +112,7 @@ def w17(b, cross=False, *, reuse=False, park=False):
     assert len(b["samples"])==33*len(methods)
     for i,r in enumerate(b["samples"]):
         rep,pos=divmod(i,len(methods))
-        if reuse or park:
+        if reuse or park or aligned:
             method = methods[pos if (rep+b["kind"])%2 else 1-pos]
         elif cross:
             method=methods[(rep+2*b["kind"]+(0,1,3,2)[pos])%4]
@@ -122,15 +124,17 @@ def w17(b, cross=False, *, reuse=False, park=False):
         assert all(type(r[k]) is int and r[k]>0 for k in PHASES)
         assert sum(r[k] for k in PHASES)==r["ns"]<=r["span"]
         assert r["rss_kib"]>0 and r["stage_bytes"]>=64*MIB
-        upload=64 if method=="whole" else 5
-        hit = method in ("reuse","park") and rep>0
+        upload=64 if method=="whole" else 8 if method=="aligned" else 5
+        hit = method in ("reuse","park","aligned") and rep>0
         download = 0 if hit else 64*MIB
         assert (r["download"],r["upload"],r["copied"])==(download,upload*MIB,(64-upload)*MIB)
         assert r["http"]>download+upload*MIB
-        calls = 19 if method in ("bulk","parallel","reuse","park") else 15
+        calls = 19 if method in ("bulk","parallel","reuse","park","aligned") else 15
         if hit:
             calls -= 7  # One GET 304 replaces eight GET 206 responses.
-            assert r["http"] < 6*MIB
+            assert r["http"] < (upload+1)*MIB
+        if method=="aligned" and rep%8==7:
+            calls-=1
         assert r["requests"]==(10 if method=="whole" else calls+int(rep%8!=0))
         assert 0<=r["overlap"]<=(0 if method=="whole" else 1+int(rep%8!=0))
         assert len(r["nodes"])==4

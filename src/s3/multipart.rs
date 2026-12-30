@@ -30,7 +30,27 @@ impl Changes {
         compact: bool,
         minimal: bool,
     ) -> Vec<(usize, usize, bool)> {
-        const WINDOW: usize = 5 << 20;
+        self.plan(size, compact, minimal, 5 << 20)
+    }
+    pub(crate) fn transfer(
+        self,
+        size: usize,
+        compact: bool,
+        minimal: bool,
+    ) -> Vec<(usize, usize, bool)> {
+        if minimal && std::env::var("RFF_ALIGN_PART").as_deref() == Ok("8") {
+            self.plan(size, compact, minimal, PART)
+        } else {
+            self.ranges(size, compact, minimal)
+        }
+    }
+    fn plan(
+        self,
+        size: usize,
+        compact: bool,
+        minimal: bool,
+        window: usize,
+    ) -> Vec<(usize, usize, bool)> {
         let max_copy = if minimal { 64 << 20 } else { 24 << 20 };
         let mut ranges = Vec::new();
         if compact
@@ -39,12 +59,12 @@ impl Changes {
             && let Some((lo, hi)) = self.1
         {
             let grid = lo / PART * PART;
-            let start = if hi > grid + WINDOW {
-                (hi - WINDOW).max(WINDOW)
+            let start = if hi > grid + window {
+                (hi - window).max(window)
             } else {
                 grid
             };
-            let end = (start + WINDOW).min(size);
+            let end = (start + window).min(size);
             if start <= lo && hi <= end {
                 let clean = |a: usize, b: usize| {
                     let count = (b - a).div_ceil(max_copy);
@@ -403,7 +423,7 @@ impl S3Store {
         let wave = matches!(mode.as_deref(), Ok("w17-wave" | "w17-dsync"));
         let minimal = wave || mode.as_deref() == Ok("w17-minimal");
         let compact = minimal || mode.as_deref() == Ok("w17-compact");
-        let ranges = changes.ranges(source.size, compact, minimal);
+        let ranges = changes.transfer(source.size, compact, minimal);
         // Validate every upload window before starting any multipart mutation.
         for &(lo, hi, dirty) in &ranges {
             if dirty {
@@ -724,6 +744,19 @@ mod tests {
         assert!(data.part(12, 14).is_err());
     }
 
+    #[test]
+    fn aligned_window_covers_dirty_edges() {
+        for block in 0..8 {
+            for byte in [0, PART - 1] {
+                let mut changes = Changes::default();
+                changes.mark(block * PART + byte, 1);
+                let plan = changes.plan(8 * PART, true, true, PART);
+                assert_eq!(plan.len(), 2 + usize::from(block > 0 && block < 7));
+                assert!(plan.contains(&(block * PART, (block + 1) * PART, true)));
+                assert_eq!(plan.iter().map(|p| p.1 - p.0).sum::<usize>(), 8 * PART);
+            }
+        }
+    }
     #[test]
     fn compact_ranges_preserve_all_changes() {
         for size in [4 * PART, 5 * PART + 1, 8 * PART] {

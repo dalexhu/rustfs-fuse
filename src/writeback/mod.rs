@@ -925,7 +925,7 @@ impl Workspace {
             ) {
             let mut dirty = n
                 .changes
-                .ranges(size, true, true)
+                .transfer(size, true, true)
                 .into_iter()
                 .filter(|r| r.2);
             match (dirty.next(), dirty.next()) {
@@ -984,7 +984,52 @@ impl Workspace {
             let mut staged = intent.clone();
             #[cfg(feature = "lab-timing")]
             let small_base = n.base_size <= MAX_READ;
+            #[cfg(feature = "lab-timing")]
+            let pool = size == 0
+                && small_base
+                && staged.base.is_some()
+                && n.key == key
+                && self.store.identity().0.trim_end_matches('/') == "http://127.0.0.1:9080"
+                && self.store.identity().1.starts_with("rff-")
+                && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("linked")
+                && std::env::var("RFF_PUT_HASH").as_deref() == Ok("pool");
             let (result, remote_result) = self.rt.block_on(async {
+                // No nested blocking-pool waits. Join both barriers even on a failed guard.
+                #[cfg(feature = "lab-timing")]
+                if pool {
+                    let (flush, record, remote_result) = tokio::join!(
+                        tokio::task::spawn_blocking(move || {
+                            let start = Timer::start();
+                            file.sync_data().map_err(local)?;
+                            Ok::<_, i32>(start.ns())
+                        }),
+                        tokio::task::spawn_blocking(move || {
+                            let start = Timer::start();
+                            let hash = journal::digest(&[]);
+                            let elapsed = start.ns();
+                            let temp = journal::Prepared::sync(&dir, id, &mut staged, hash)?;
+                            Ok::<_, i32>((staged, temp, elapsed))
+                        }),
+                        guards
+                    );
+                    let result = flush.and_then(|sync| {
+                        record.map(|r| {
+                            let sync = sync?;
+                            let (staged, temp, hash) = r?;
+                            Ok((
+                                Snapshot {
+                                    bytes: vec![],
+                                    digest: None,
+                                    checksum: None,
+                                    times: [sync, 0, hash],
+                                },
+                                staged,
+                                temp,
+                            ))
+                        })
+                    });
+                    return (result, remote_result);
+                }
                 tokio::join!(
                     tokio::task::spawn_blocking(move || -> Result<_> {
                         #[cfg(feature = "lab-timing")]
