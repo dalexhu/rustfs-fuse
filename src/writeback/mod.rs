@@ -94,7 +94,21 @@ struct CleanImage {
     bytes: Vec<u8>,
 }
 
+#[cfg(feature = "lab-multipart")]
+struct Parked {
+    id: u64,
+    stamp: (u64, u64, u64, i64, i64),
+}
+
+#[cfg(feature = "lab-multipart")]
+fn stamp(m: fs::Metadata) -> (u64, u64, u64, i64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec())
+}
+
 struct Workspace {
+    #[cfg(feature = "lab-multipart")]
+    parked: Option<Parked>,
     #[cfg(feature = "lab-multipart")]
     clean: Option<CleanImage>,
     store: S3Store,
@@ -186,8 +200,8 @@ fn pipeline() -> bool {
         )
 }
 
-// FUSE serializes mutations. Read and hash the staged file before flushing
-// the draft and private intent together. The caller still waits for both
+// FUSE serializes mutations. The lab may overlap the draft flush with
+// reading and hashing nonempty data. The caller still waits for both
 // barriers and the remote guards before installing Sending.
 #[cfg(feature = "lab-timing")]
 fn paired_snapshot(
@@ -198,34 +212,55 @@ fn paired_snapshot(
     staged: &mut Intent,
     flush: impl FnOnce(&File) -> io::Result<()> + Send,
 ) -> Result<(Snapshot, journal::Prepared)> {
-    let start = Timer::start();
-    let mut bytes = vec![0; size];
-    file.read_exact_at(&mut bytes, 0).map_err(local)?;
-    let read = Timer::start();
-    use sha2::{Digest, Sha256};
-    let raw = Sha256::digest(&bytes);
-    let hash = journal::digest_text(&raw);
-    let checksum = (std::env::var("RFF_PUT_HASH").as_deref() == Ok("reuse"))
-        .then(|| aws_smithy_types::base64::encode(raw));
-    let hashed = Timer::start();
-    let (sync, temp) = std::thread::scope(|scope| -> Result<_> {
-        let worker = std::thread::Builder::new()
-            .spawn_scoped(scope, || {
-                let started = Timer::start();
-                flush(file).map_err(local)?;
-                Ok::<_, i32>(started.ns())
-            })
-            .map_err(local)?;
-        let pending = journal::Prepared::sync(dir, id, staged, hash);
-        let elapsed = worker.join().map_err(|_| EIO)??;
-        Ok((elapsed, pending?))
-    })?;
+    let early = match std::env::var("RFF_PUT_HASH").as_deref() {
+        Ok("early") => size > 0,
+        Ok("probe") => true, // Unfiltered control for the original timing trial.
+        _ => false,
+    };
+    let snapshot = || -> Result<_> {
+        let start = Timer::start();
+        let mut bytes = vec![0; size];
+        file.read_exact_at(&mut bytes, 0).map_err(local)?;
+        let read = Timer::start();
+        use sha2::{Digest, Sha256};
+        let raw = Sha256::digest(&bytes);
+        let hash = journal::digest_text(&raw);
+        let checksum = (std::env::var("RFF_PUT_HASH").as_deref() == Ok("reuse"))
+            .then(|| aws_smithy_types::base64::encode(raw));
+        let hashed = Timer::start();
+        Ok((
+            bytes,
+            hash,
+            checksum,
+            read.since(&start),
+            hashed.since(&read),
+        ))
+    };
+    let prepared = if early { None } else { Some(snapshot()?) };
+    let (sync, temp, bytes, checksum, read_ns, hash_ns) =
+        std::thread::scope(|scope| -> Result<_> {
+            let worker = std::thread::Builder::new()
+                .spawn_scoped(scope, || {
+                    let started = Timer::start();
+                    flush(file).map_err(local)?;
+                    Ok::<_, i32>(started.ns())
+                })
+                .map_err(local)?;
+            // No writes race this callback. Both barriers must finish even on error.
+            let (bytes, hash, checksum, read_ns, hash_ns) = match prepared {
+                Some(value) => value,
+                None => snapshot()?,
+            };
+            let pending = journal::Prepared::sync(dir, id, staged, hash);
+            let elapsed = worker.join().map_err(|_| EIO)??;
+            Ok((elapsed, pending?, bytes, checksum, read_ns, hash_ns))
+        })?;
     Ok((
         Snapshot {
             bytes,
             digest: None,
             checksum,
-            times: [sync, read.since(&start), hashed.since(&read)],
+            times: [sync, read_ns, hash_ns],
         },
         temp,
     ))
@@ -460,6 +495,8 @@ impl Workspace {
     // Preserve the original base size and ETag until the conditional PUT succeeds.
     // The callbacks are serialized. Never install an empty file on a failed open.
     fn try_empty_stage(&mut self, id: u64) -> Result<bool> {
+        #[cfg(feature = "lab-multipart")]
+        self.evict();
         let n = self.node(id)?;
         let Some(tag) = n.tag.as_deref() else {
             return Ok(false);
@@ -586,7 +623,85 @@ impl Workspace {
         Ok(true)
     }
 
+    // Keep one closed clean file in its existing quota slot. Never park dirty
+    // or failed drafts. The normal discard path still runs during destroy.
+    #[cfg(feature = "lab-multipart")]
+    fn evict(&mut self) {
+        if let Some(old) = self.parked.take() {
+            self.discard(old.id);
+        }
+    }
+
+    #[cfg(feature = "lab-multipart")]
+    fn park(&mut self, id: u64) -> bool {
+        if !self.batch_option(&["park"]) || self.handles.values().any(|h| h.ino == id) {
+            return false;
+        }
+        self.evict();
+        let Some(n) = self.nodes.get(&id) else {
+            return false;
+        };
+        if !n.linked
+            || n.dirty
+            || n.failed.is_some()
+            || n.tag.is_none()
+            || n.size != n.base_size
+            || n.size < 8 * MAX_READ
+        {
+            return false;
+        }
+        let Some(meta) = n.file.as_ref().and_then(|f| f.metadata().ok()) else {
+            return false;
+        };
+        if meta.len() != n.size {
+            return false;
+        }
+        self.parked = Some(Parked {
+            id,
+            stamp: stamp(meta),
+        });
+        true
+    }
+
+    #[cfg(feature = "lab-multipart")]
+    fn resume_parked(&mut self, id: u64) -> Result<()> {
+        let Some(old) = self.parked.take() else {
+            return Ok(());
+        };
+        let result = (|| {
+            if old.id != id {
+                return Ok(false);
+            }
+            let n = self.node(id)?;
+            if !n.linked
+                || n.dirty
+                || n.failed.is_some()
+                || n.size != n.base_size
+                || stamp(fs::symlink_metadata(self.disk(id)).map_err(local)?) != old.stamp
+            {
+                // Local damage is not a stale remote lookup. Do not invite VFS retries.
+                return Err(EIO);
+            }
+            let tag = n.tag.as_deref().ok_or(ESTALE)?;
+            self.rt
+                .block_on(async {
+                    let (guard, probe) = tokio::join!(
+                        self.store.plain_version(&n.key, tag, n.size),
+                        self.store.can_skip_body(&n.key, tag)
+                    );
+                    guard.and(probe)
+                })
+                .map_err(remote)
+        })();
+        if result != Ok(true) {
+            self.discard(old.id);
+        }
+        result.map(|_| ())
+    }
+
     fn stage(&mut self, id: u64) -> Result<()> {
+        #[cfg(feature = "lab-multipart")]
+        self.resume_parked(id)?;
         let n = self.node(id)?;
         if n.dir {
             return Err(EISDIR);
@@ -640,7 +755,9 @@ impl Workspace {
                 if self.batch_option(&["wide", "read16"]) && n.size >= 16 * MAX_READ {
                     // One request at a time retains the existing 16 MiB batch cap.
                     (1, 16 * MAX_READ)
-                } else if self.batch_option(&["1", "parallel", "reuse"]) && n.size >= 8 * MAX_READ {
+                } else if self.batch_option(&["1", "parallel", "reuse", "park"])
+                    && n.size >= 8 * MAX_READ
+                {
                     (2, 8 * MAX_READ)
                 } else {
                     (if pipeline() { 4 } else { 1 }, MAX_READ)
@@ -734,6 +851,10 @@ impl Workspace {
         result
     }
     fn resize(&mut self, id: u64, size: u64) -> Result<()> {
+        #[cfg(feature = "lab-multipart")]
+        if self.parked.as_ref().is_some_and(|p| p.id != id) {
+            self.evict();
+        }
         self.capacity(id, size)?;
         self.stage(id)?;
         self.begin(id)?;
@@ -759,6 +880,8 @@ impl Workspace {
             return Ok(0);
         }
         let end = offset.checked_add(data.len() as u64).ok_or(EFBIG)?;
+        #[cfg(feature = "lab-multipart")]
+        self.evict();
         self.capacity(id, end.max(self.node(id)?.size))?;
         self.begin(id)?;
         let n = self.edit(id)?;
@@ -1291,6 +1414,8 @@ pub async fn serve(store: S3Store, mount: PathBuf, stage: PathBuf, quota: u64) -
         policy: Default::default(),
         #[cfg(feature = "lab-multipart")]
         clean: None,
+        #[cfg(feature = "lab-multipart")]
+        parked: None,
         cleanup_failed: false,
     };
     workspace
@@ -1347,6 +1472,8 @@ mod tests {
             policy: Default::default(),
             #[cfg(feature = "lab-multipart")]
             clean: None,
+            #[cfg(feature = "lab-multipart")]
+            parked: None,
             cleanup_failed: false,
         };
         ws.insert(Node::new(String::new(), true)).unwrap();

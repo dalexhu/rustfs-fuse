@@ -148,6 +148,8 @@ def sample(row, meta, size, rep, variant, phases=False, journal=False, *, base_d
         require(set(t) == set(TRACE) and all(type(x) is int and x >= 0 for x in t.values()),
                 "invalid sync trace")
         local = t["sync"] + t["read"] + t["hash"]
+        if variant=="early":
+            local = max(t["sync"],t["read"]+t["hash"])
         lower = (local + t["guards"] if variant == "serial" or (journal not in ("pipeline","eager","retire","data","paired","direct","barrier","buffered","linked") and (journal or row["verified"] > MIB))
                  else max(local, t["guards"]))
         require(t["prepare"] >= lower and min(t["put"], t["guards"], t["intent"], t["ack"], t["finish"]) > 0

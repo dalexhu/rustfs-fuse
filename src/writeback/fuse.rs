@@ -289,6 +289,10 @@ impl Filesystem for Workspace {
             return r.error(EBADF);
         }
         self.handles.remove(&fh);
+        #[cfg(feature = "lab-multipart")]
+        if self.park(id) {
+            return r.ok();
+        }
         self.discard(id);
         r.ok()
     }

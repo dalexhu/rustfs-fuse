@@ -33,7 +33,7 @@ docker run -d --label "$label" --network "container:$gateway" -v "$counts:/count
 platform=linux/amd64
 arm_mount=()
 if [[ ${RFF_ARM_TRIAL:-} == 1 ]]; then
-  [[ $suite == w16 || ( $suite == w17client && $W17_SMART =~ ^(8|9|reuse)$ ) ]]
+  [[ $suite == w16 || ( $suite == w17client && $W17_SMART =~ ^(8|9|reuse|park)$ ) ]]
   platform=linux/arm64
   if [[ $suite == w16 && ${RFF_ARM_VOLUME:-} == 1 ]]; then
     stage_volume=$(docker volume create --label "$label")
@@ -102,7 +102,7 @@ if [[ $suite == w17client ]]; then
     rm /client
     install -m755 /pkg/w17 /client
   '
-  if [[ ${W17_SMART:-} =~ ^([6789]|reuse)$ ]]; then
+  if [[ ${W17_SMART:-} =~ ^([6789]|reuse|park)$ ]]; then
     FUSE_CYCLE=1 python3 -Bu server_host.py "$run" "$route" "$gateway" "$W17_MODE" "$W17_ROUND" \
       docker exec -i -u tester -e W17_SMART -e W17_MODE -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" \
       timeout 1800 python3 -Bu /lab/edit_cycle.py

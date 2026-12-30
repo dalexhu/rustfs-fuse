@@ -116,6 +116,8 @@ jobs:
           python3 -B lab/arm_confirm_test.py
           python3 -B lab/arm_transfer.py | diff - docs/arm-transfer/replay.md
           python3 -B lab/arm_transfer_test.py
+          python3 -B lab/arm_lean.py | diff - docs/arm-lean/replay.md
+          python3 -B lab/arm_lean_test.py
       - name: Check isolated lab features
         run: |
           cargo clippy --locked --offline --all-targets --all-features -- -D warnings

@@ -99,16 +99,18 @@ def w16(b):
                  *(100*(total(name)/total(ref)-1) for ref in variants[:2]))
 
 
-def w17(b, cross=False, *, reuse=False):
+def w17(b, cross=False, *, reuse=False, park=False):
     faults(b)
     methods = ("bulk","parallel","read16","wide") if cross else METHODS
-    if reuse:
+    if park:
+        methods = ("reuse","park")
+    elif reuse:
         methods = ("bulk","reuse")
     groups={m:[] for m in methods}
     assert len(b["samples"])==33*len(methods)
     for i,r in enumerate(b["samples"]):
         rep,pos=divmod(i,len(methods))
-        if reuse:
+        if reuse or park:
             method = methods[pos if (rep+b["kind"])%2 else 1-pos]
         elif cross:
             method=methods[(rep+2*b["kind"]+(0,1,3,2)[pos])%4]
@@ -121,11 +123,11 @@ def w17(b, cross=False, *, reuse=False):
         assert sum(r[k] for k in PHASES)==r["ns"]<=r["span"]
         assert r["rss_kib"]>0 and r["stage_bytes"]>=64*MIB
         upload=64 if method=="whole" else 5
-        hit = method=="reuse" and rep>0
+        hit = method in ("reuse","park") and rep>0
         download = 0 if hit else 64*MIB
         assert (r["download"],r["upload"],r["copied"])==(download,upload*MIB,(64-upload)*MIB)
         assert r["http"]>download+upload*MIB
-        calls = 19 if method in ("bulk","parallel","reuse") else 15
+        calls = 19 if method in ("bulk","parallel","reuse","park") else 15
         if hit:
             calls -= 7  # One GET 304 replaces eight GET 206 responses.
             assert r["http"] < 6*MIB
@@ -144,7 +146,7 @@ def w17(b, cross=False, *, reuse=False):
         def tail(field,rows):
             return p95([r[field] for r in rows])
         line(b["kind"],m,*(tail(f,g)/1e6 for f in ("open_ns","sync_ns","ns")),
-             100*(tail("sync_ns",g)/tail("sync_ns",groups["bulk"])-1),
+             100*(tail("sync_ns",g)/tail("sync_ns",groups[methods[0]])-1),
              cost("cpu_us")/1000,cost("rx")/MIB,cost("tx")/MIB,cost("rx","tx")/MIB,
              g[0]["upload"]//MIB,max(r["rss_kib"] for r in g)/1024)
 

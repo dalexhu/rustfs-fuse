@@ -22,10 +22,11 @@ cross = os.getenv("W17_SMART")=="9"
 if cross:
     assert full
     methods = ("bulk","parallel","read16","wide")
-reuse = os.getenv("W17_SMART")=="reuse"
+park = os.getenv("W17_SMART")=="park"
+reuse = park or os.getenv("W17_SMART")=="reuse"
 if reuse:
     assert full
-    methods = ("bulk","reuse")
+    methods = ("reuse","park") if park else ("bulk","reuse")
 if local:
     methods = ("bulk","wide","whole")
 
@@ -93,10 +94,10 @@ with ExitStack() as stack:
             monitor.join()
             rss = int(Path(f"/proc/{proc.pid}/status").read_text().split("VmHWM:")[1].split()[0])
             assert peak[0] >= len(body) and rss>0
-            hit = method=="reuse" and rep>0
+            hit = method in ("reuse","park") and rep>0
             traffic = collect(expect_probe=hit)
             assert traffic["download"] == (0 if hit else len(body)), traffic
-            assert traffic["upload"] == (5<<20 if method in ("dsync","bulk","wide","read16","parallel","reuse") else len(body)), traffic
+            assert traffic["upload"] == (5<<20 if method in ("dsync","bulk","wide","read16","parallel","reuse","park") else len(body)), traffic
             assert traffic["copied"] + traffic["upload"] == len(body)
             assert read(method) == body
             check_pending()
@@ -107,14 +108,15 @@ with ExitStack() as stack:
     if reuse:
         import errno
         from rust_editor import fails
-        path = paths["reuse"][0]
-        assert put("reuse", b"z"*len(body)) == 200
+        candidate = methods[-1]
+        path = paths[candidate][0]
+        assert put(candidate, b"z"*len(body)) == 200
         fails(errno.ESTALE, lambda: os.open(path,os.O_RDWR))
-        assert read("reuse")==b"z"*len(body)
+        assert read(candidate)==b"z"*len(body)
 
 if reuse:
     assert put("no-reuse", bytes(body)) == 200
-    env["RFF_BATCH_READ"]="reuse"
+    env["RFF_BATCH_READ"]=candidate
     with session() as (mnt, stage, _):
         path = mnt/"no-reuse"
         with path.open("r+b",buffering=0) as file:
@@ -123,3 +125,22 @@ if reuse:
         fails(errno.EACCES, lambda: os.open(path,os.O_RDONLY))
         assert not list(stage.glob("*.data"))
         assert read("no-reuse")==b"y"+body[1:]
+
+if park:
+    # Exercise closed-stage eviction and invalidation without remote writes.
+    for key in ("first","second"):
+        assert put(key,bytes(body))==200
+    with session() as (mnt,stage,_):
+        for key in ("first","second","first"):
+            with (mnt/key).open("rb",buffering=0) as file:
+                assert file.read(8)==body[:8]
+            sleep(.05)
+            cached, = stage.glob("*.data")
+            assert cached.stat().st_size==len(body)
+        with cached.open("r+b") as file:
+            file.truncate(4096)
+        fails(errno.EIO,lambda:(mnt/"first").read_bytes())
+        assert not list(stage.glob("*.data"))
+        assert (mnt/"first").read_bytes()==body
+        (mnt/"first").write_bytes(b"short")
+        assert read("first")==b"short"

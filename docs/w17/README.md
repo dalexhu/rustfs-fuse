@@ -67,3 +67,5 @@ python3 -B lab/w17_test.py -v
 ```
 
 [Local PUT and repeated edit trials](../arm-transfer/README.md)
+
+[Local sync and storage trials](../arm-lean/README.md)

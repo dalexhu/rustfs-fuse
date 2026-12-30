@@ -32,12 +32,15 @@ start_cluster() {
 local n d i dest addr attempt drives paths vol conf
 case ${1:-volumes} in
   volumes) drives=1; paths=/data1 ;;
+  ram4) drives=1; paths=/data1 ;;
   memory) drives=4; paths='/data{1...4}' ;;
   *) exit 2 ;;
 esac
 for n in 1 2 3 4; do
   mounts=()
-  if [[ $drives == 1 ]]; then
+  if [[ $1 == ram4 ]]; then
+    mounts=(--tmpfs /data1:rw,size=512m,uid=10001,gid=10001,mode=750)
+  elif [[ $drives == 1 ]]; then
     vol="$run-$n"
     docker volume create --label "$label" "$vol" >/dev/null
     mounts=(-v "$vol:/data1")
@@ -97,8 +100,10 @@ jq -e --argjson d "$drives" '
     all(.servers[]; .state=="online" and (.drives|length)==$d))
 ' "$MC_CONFIG_DIR/info" >/dev/null
 }
-if [[ ${1:-} == single && ${2:-} == N1 ]]; then
-  gateway=$(docker run -d --label "$label" --network "$run" -p 127.0.0.1::9000 \
+if [[ ${1:-} =~ ^(single|ram)$ && ${2:-} == N1 ]]; then
+  mounts=()
+  if [[ $1 == ram ]]; then mounts+=(--tmpfs /data:rw,size=512m,uid=10001,gid=10001,mode=750); fi
+  gateway=$(docker run -d "${mounts[@]}" --label "$label" --network "$run" -p 127.0.0.1::9000 \
     -e RUSTFS_ACCESS_KEY -e RUSTFS_SECRET_KEY "$image")
   addr=$(docker port "$gateway" 9000/tcp)
   for attempt in {1..90}; do
@@ -112,6 +117,10 @@ else
 fi
 mc mb "lab/$run" >/dev/null
 mc admin user add lab "$READER" "$READER_SECRET" >/dev/null
+if [[ ${3:-} == storage && $2 =~ ^(N1|A)$ ]]; then
+  source ./storage.sh
+  exit 0
+fi
 case ${2:-} in
   A|proxy|N1)
     source ./w09.sh
