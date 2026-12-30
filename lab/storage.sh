@@ -14,8 +14,15 @@ mc admin policy create lab "$run-storage" "$MC_CONFIG_DIR/storage.json" >/dev/nu
 mc admin policy attach lab "$run-storage" --user "$READER" >/dev/null
 routes=()
 if [[ $2 == A ]]; then routes=(-e RFF_LAYOUT=D1 -e RFF_WRITER=A -e RFF_READ=A); fi
-FUSE_CYCLE=1 RFF_STORAGE=1 python3 -Bu server_host.py "$run" "$2" "$gateway" full "${4:?round}" \
-  docker run --rm -i --label "$label" --network "container:$gateway" --platform linux/arm64 \
-  -v "$PWD:/lab:ro" -u tester -e BUCKET -e READER -e READER_SECRET "${routes[@]}" \
-  local/rff-editor:dev timeout 600 python3 -Bu /lab/storage.py "$2" "$4"
+if [[ ${5:-} == costs ]]; then
+  python3 -Bu cost_host.py "$run" "$2" "$gateway" "${4:?round}" \
+    docker run --rm -i --label "$label" --network "container:$gateway" --platform linux/arm64 \
+    -v "$PWD:/lab:ro" -u tester -e BUCKET -e READER -e READER_SECRET "${routes[@]}" \
+    local/rff-editor:dev timeout 600 python3 -Bu /lab/cost_worker.py "$2" "$4"
+else
+  FUSE_CYCLE=1 RFF_STORAGE=1 python3 -Bu server_host.py "$run" "$2" "$gateway" full "${4:?round}" \
+    docker run --rm -i --label "$label" --network "container:$gateway" --platform linux/arm64 \
+    -v "$PWD:/lab:ro" -u tester -e BUCKET -e READER -e READER_SECRET "${routes[@]}" \
+    local/rff-editor:dev timeout 600 python3 -Bu /lab/storage.py "$2" "$4"
+fi
 echo "PASS verified conditional PUT and stale precondition"

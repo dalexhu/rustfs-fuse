@@ -26,3 +26,5 @@ Replay with Python 3.10+ from the repository root. For a new run dispatch native
 python3 -B lab/commit_cost.py server docs/server/raw.jsonl --run 52412012611 \
   --commit 027d20343e045bd34c4c4c156a106a2a323be530 | diff - docs/server/summary.md
 ```
+
+[Sync, disk and scheduling costs](../arm-stability/storage.md) · [Release assessment](../arm-stability/release.md)

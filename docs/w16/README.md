@@ -75,3 +75,5 @@ python3 -B lab/summarize_w16.py "$work/raw" --pipeline --run "$RUN_ID" --commit 
 [Local PUT and repeated edit trials](../arm-transfer/README.md)
 
 [Local sync and storage trials](../arm-lean/README.md)
+
+[Three local stability rounds](../arm-stability/README.md) · [Release assessment](../arm-stability/release.md)

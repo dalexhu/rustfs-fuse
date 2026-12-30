@@ -26,3 +26,5 @@ p50 和最近秩 p95（30 个样本第 29 位）为 SDK 墙钟耗时。CPU 汇�
 python3 -B lab/commit_cost.py server docs/server/raw.jsonl --run 52412012611 \
   --commit 027d20343e045bd34c4c4c156a106a2a323be530 | diff - docs/server/summary.md
 ```
+
+[同步、磁盘和调度成本](../arm-stability/storage.zh-CN.md) · [发布评估](../arm-stability/release.zh-CN.md)

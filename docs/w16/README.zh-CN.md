@@ -75,3 +75,5 @@ python3 -B lab/summarize_w16.py "$work/raw" --pipeline --run "$RUN_ID" --commit 
 [本地 PUT 与重复编辑实验](../arm-transfer/README.zh-CN.md)
 
 [本地同步与存储延迟实验](../arm-lean/README.zh-CN.md)
+
+[三轮稳定性验证](../arm-stability/README.zh-CN.md) · [发布评估](../arm-stability/release.zh-CN.md)
