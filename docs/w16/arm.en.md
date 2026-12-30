@@ -39,4 +39,4 @@ python3 -B lab/arm_replay.py extended | diff - docs/w16/extended.md
 python3 -B lab/arm_replay.py w16 | diff - docs/w16/arm.md
 ```
 
-The replay table identifies the measured binary. After test additions and formatting, the build script succeeded in a separate checkout. The rebuilt lab SHA256 was `ad6a0aed7b684d661c00967f4edec01d3188a25cd86f8799b0779c70fb491178`. It differs from the timed package and was not benchmarked again. The alpha.2 control matched.
+The replay table identifies the measured binary. After test additions and formatting, the build script succeeded in a separate checkout. The rebuilt lab SHA256 was `ad6a0aed7b684d661c00967f4edec01d3188a25cd86f8799b0779c70fb491178`. It differs from the timed package and was later measured in the [separate rebuild trial](../arm-confirm/README.md). The alpha.2 control matched.

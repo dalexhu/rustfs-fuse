@@ -112,6 +112,8 @@ jobs:
           python3 -B lab/arm_replay.py volume | diff - docs/w16/volume.md
           python3 -B lab/arm_replay.py extended | diff - docs/w16/extended.md
           python3 -B lab/arm_test.py
+          python3 -B lab/arm_confirm.py | diff - docs/arm-confirm/replay.md
+          python3 -B lab/arm_confirm_test.py
       - name: Check isolated lab features
         run: |
           cargo clippy --locked --offline --all-targets --all-features -- -D warnings

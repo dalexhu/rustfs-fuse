@@ -5,16 +5,19 @@ cd "$(dirname "$0")/.."
 [[ $(docker info --format '{{.Architecture}}') =~ ^(aarch64|arm64)$ ]]
 export RFF_ARM_TRIAL=1 RFF_PACKAGES="$PWD/dist/arm/packages" RFF_TEST_IMAGE=local/rff-editor:dev
 digest() { shasum -a 256 "$RFF_PACKAGES/$1" | cut -d' ' -f1; }
+if [[ $1 == cross ]]; then RFF_PACKAGES="$PWD/dist/cross/packages"; fi
 BASE_DIGEST=$(digest base)
 export BASE_DIGEST
 mkdir -p dist/arm
 case $1 in
-  w17)
+  w17|cross)
     W17_DIGEST=$(digest w17)
     export W17_DIGEST W17_MODE=full W17_SMART=8
+    out=dist/arm
+    if [[ $1 == cross ]]; then W17_SMART=9; out=dist/cross; fi
     for W17_ROUND in 1 2; do
       export W17_ROUND
-      bash lab/cluster.sh memory A w17client >"dist/arm/A-$W17_ROUND.log" 2>&1
+      bash lab/cluster.sh memory A w17client >"$out/A-$W17_ROUND.log" 2>&1
     done ;;
   w16|volume|extended)
     export RFF_ARM_VOLUME=0

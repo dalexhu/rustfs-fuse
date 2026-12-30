@@ -30,4 +30,4 @@ bash lab/arm_latency.sh w17
 python3 -B lab/arm_replay.py w17 | diff - docs/w17/arm.md
 ```
 
-The replay table identifies the measured binary. After test additions and formatting, the build script succeeded in a separate checkout. The rebuilt lab SHA256 was `2cc9717761c361d5669119079e2b4658256995a6746e1abfe113c352836e58c9`. It differs from the timed package and was not benchmarked again. The alpha.2 control matched.
+The replay table identifies the measured binary. After test additions and formatting, the build script succeeded in a separate checkout. The rebuilt lab SHA256 was `2cc9717761c361d5669119079e2b4658256995a6746e1abfe113c352836e58c9`. It differs from the timed package and was later measured in the [separate rebuild trial](../arm-confirm/README.md). The alpha.2 control matched.

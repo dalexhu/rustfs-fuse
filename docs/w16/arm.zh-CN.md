@@ -39,4 +39,4 @@ python3 -B lab/arm_replay.py extended | diff - docs/w16/extended.md
 python3 -B lab/arm_replay.py w16 | diff - docs/w16/arm.md
 ```
 
-计时包摘要见复算表。后续加入测试并格式化源码后，构建脚本在独立目录中重建成功，实验包 SHA256 为 `ad6a0aed7b684d661c00967f4edec01d3188a25cd86f8799b0779c70fb491178`。与计时包不同，重建包未重跑性能矩阵。alpha.2 对照摘要一致。
+计时包摘要见复算表。后续加入测试并格式化源码后，构建脚本在独立目录中重建成功，实验包 SHA256 为 `ad6a0aed7b684d661c00967f4edec01d3188a25cd86f8799b0779c70fb491178`。与计时包不同，重建包随后完成了[单独复测](../arm-confirm/README.zh-CN.md)。alpha.2 对照摘要一致。

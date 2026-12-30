@@ -18,6 +18,10 @@ bulk = os.getenv("W17_SMART")=="7"
 if bulk:
     methods += ("bulk",)
 local = os.getenv("W17_SMART")=="8"
+cross = os.getenv("W17_SMART")=="9"
+if cross:
+    assert full
+    methods = ("bulk","parallel","read16","wide")
 if local:
     methods = ("bulk","wide","whole")
 
@@ -38,7 +42,10 @@ with ExitStack() as stack:
         assert put(method, bytes(body)) == 200
         env["RFF_BATCH_READ"] = str(int(method=="bulk"))
         env["RUSTFS_FUSE_LAB_COPY"] = "w17-"+("dsync" if method=="bulk" else method)
-        if method in ("wide","whole"):
+        if cross:
+            env["RFF_BATCH_READ"] = "1" if method=="bulk" else method
+            env["RUSTFS_FUSE_LAB_COPY"] = "w17-dsync"
+        elif method in ("wide","whole"):
             env["RFF_BATCH_READ"]="wide"
             env["RUSTFS_FUSE_LAB_COPY"]="w17-dsync" if method=="wide" else "w17-put"
         mount, stage, proc = stack.enter_context(session(binary=BASE if method=="base" else "/client"))
@@ -48,7 +55,10 @@ with ExitStack() as stack:
         offset = rep%8*PART + rep*7919 + 42
         body[offset] = 120
         order = list(permutations(methods))[(rep+3*number)%6 if full else 0]
-        if bulk:
+        if cross:
+            shift = (rep+2*number)%4
+            order = [methods[(i+shift)%4] for i in (0,1,3,2)]
+        elif bulk:
             shift = (rep+2*number)%len(methods)
             order = methods[shift:]+methods[:shift]
         for method in order:
@@ -79,7 +89,7 @@ with ExitStack() as stack:
             assert peak[0] >= len(body) and rss>0
             traffic = collect()
             assert traffic["download"] == len(body), traffic
-            assert traffic["upload"] == (5<<20 if method in ("dsync","bulk","wide") else len(body)), traffic
+            assert traffic["upload"] == (5<<20 if method in ("dsync","bulk","wide","read16","parallel") else len(body)), traffic
             assert traffic["copied"] + traffic["upload"] == len(body)
             assert read(method) == body
             check_pending()

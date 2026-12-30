@@ -519,11 +519,12 @@ impl Workspace {
         n.changed(0);
         Ok(())
     }
-    fn wide_reads(&self) -> bool {
+    // Independent read and sync controls for the loopback multipart lab.
+    fn batch_option(&self, choices: &[&str]) -> bool {
         cfg!(feature = "lab-multipart")
             && self.store.identity().0.trim_end_matches('/') == "http://127.0.0.1:9080"
             && self.store.identity().1.starts_with("rff-")
-            && std::env::var("RFF_BATCH_READ").as_deref() == Ok("wide")
+            && std::env::var("RFF_BATCH_READ").is_ok_and(|v| choices.contains(&v.as_str()))
     }
     fn stage(&mut self, id: u64) -> Result<()> {
         let n = self.node(id)?;
@@ -569,19 +570,15 @@ impl Workspace {
             if let Some(body) = first {
                 return f.write_all_at(&body, 0).map_err(local);
             }
-            let (width, chunk) = if self.wide_reads() && n.size >= 16 * MAX_READ {
-                // One request at a time retains the existing 16 MiB batch cap.
-                (1, 16 * MAX_READ)
-            } else if cfg!(feature = "lab-multipart")
-                && self.store.identity().0.trim_end_matches('/') == "http://127.0.0.1:9080"
-                && self.store.identity().1.starts_with("rff-")
-                && std::env::var("RFF_BATCH_READ").as_deref() == Ok("1")
-                && n.size >= 8 * MAX_READ
-            {
-                (2, 8 * MAX_READ)
-            } else {
-                (if pipeline() { 4 } else { 1 }, MAX_READ)
-            };
+            let (width, chunk) =
+                if self.batch_option(&["wide", "read16"]) && n.size >= 16 * MAX_READ {
+                    // One request at a time retains the existing 16 MiB batch cap.
+                    (1, 16 * MAX_READ)
+                } else if self.batch_option(&["1", "parallel"]) && n.size >= 8 * MAX_READ {
+                    (2, 8 * MAX_READ)
+                } else {
+                    (if pipeline() { 4 } else { 1 }, MAX_READ)
+                };
             for cursor in (0..n.size).step_by(width * chunk as usize) {
                 let end = (cursor + width as u64 * chunk).min(n.size);
                 let tag = n.tag.clone().ok_or(EIO)?;
@@ -751,8 +748,10 @@ impl Workspace {
         };
         #[cfg(not(feature = "lab-multipart"))]
         let window: Option<(usize, usize)> = None;
-        let wide = self.wide_reads() && size >= 16 * MAX_READ as usize && n.key == key;
-        let prepare = window.is_some() || (pipeline() && n.key == key) || wide;
+        let parallel_sync = self.batch_option(&["wide", "parallel"])
+            && size >= 16 * MAX_READ as usize
+            && n.key == key;
+        let prepare = window.is_some() || (pipeline() && n.key == key) || parallel_sync;
         let overlap = cfg!(feature = "lab-timing")
             && n.key == key
             && (prepare || size <= MAX_READ as usize)
@@ -821,8 +820,8 @@ impl Workspace {
                         }
                         #[cfg(feature = "lab-multipart")]
                         let mut draft = match window {
-                            Some((lo, hi)) => window_snapshot(&file, size, lo, hi, wide)?,
-                            None if wide => window_snapshot(&file, size, 0, size, true)?,
+                            Some((lo, hi)) => window_snapshot(&file, size, lo, hi, parallel_sync)?,
+                            None if parallel_sync => window_snapshot(&file, size, 0, size, true)?,
                             None => snapshot(&file, size)?,
                         };
                         #[cfg(not(feature = "lab-multipart"))]

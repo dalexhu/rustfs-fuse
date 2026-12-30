@@ -20,14 +20,16 @@ if not __debug__:
     raise SystemExit("replay requires assertions")
 
 
-def digest(name):
-    data = Path("dist/arm/packages",name).read_bytes()
+def digest(name, folder):
+    data = (folder/"packages"/name).read_bytes()
     assert data[:6] == b"\x7fELF\x02\x01" and data[18:20]==b"\xb7\x00"
     return hashlib.sha256(data).hexdigest()
 
 
 def capture(suite, route, kind):
-    folder=Path("dist/arm")
+    root = folder = Path("dist/cross" if suite=="cross" else "dist/arm")
+    if suite=="cross":
+        suite="w17"
     if suite=="volume":
         folder/="volume"
         suite="w16"
@@ -51,9 +53,9 @@ def capture(suite, route, kind):
     for name in ("base",suite):
         assert lines.count(f"/pkg/{name}: OK")==1
     assert lines.count("rustfs-fuse 0.2.0-alpha.2")==1
-    return dict(run=run,route=route,kind=kind,arch="aarch64",base=digest("base"),
+    return dict(run=run,route=route,kind=kind,arch="aarch64",base=digest("base",root),
                 **({"volume":fs[0]} if fs else {}),
-                digest=digest(suite),checks=[s for s in lines if s.startswith("PASS ")],
+                digest=digest(suite,root),checks=[s for s in lines if s.startswith("PASS ")],
                 samples=[parse(s) for s in lines if s.startswith('{"run"')])
 
 
@@ -97,13 +99,17 @@ def w16(b):
                  *(100*(total(name)/total(ref)-1) for ref in variants[:2]))
 
 
-def w17(b):
+def w17(b, cross=False):
     faults(b)
-    groups={m:[] for m in METHODS}
-    assert len(b["samples"])==99
+    methods = ("bulk","parallel","read16","wide") if cross else METHODS
+    groups={m:[] for m in methods}
+    assert len(b["samples"])==33*len(methods)
     for i,r in enumerate(b["samples"]):
-        rep,pos=divmod(i,3)
-        method=list(permutations(METHODS))[(rep+3*b["kind"])%6][pos]
+        rep,pos=divmod(i,len(methods))
+        if cross:
+            method=methods[(rep+2*b["kind"]+(0,1,3,2)[pos])%4]
+        else:
+            method=list(permutations(METHODS))[(rep+3*b["kind"])%6][pos]
         assert set(r)==FIELDS|set(PHASES)|{"overlap","span","nodes","rss_kib","stage_bytes"}
         assert (r["run"],r["route"],r["round"],r["rep"],r["variant"])==(b["run"],"A",b["kind"],rep,method)
         assert r["offset"]==rep%8*8*MIB+rep*7919+42
@@ -113,7 +119,7 @@ def w17(b):
         upload=64 if method=="whole" else 5
         assert (r["download"],r["upload"],r["copied"])==(64*MIB,upload*MIB,(64-upload)*MIB)
         assert r["http"]>(64+upload)*MIB
-        assert r["requests"]==(10 if method=="whole" else (19 if method=="bulk" else 15)+int(rep%8!=0))
+        assert r["requests"]==(10 if method=="whole" else (19 if method in ("bulk","parallel") else 15)+int(rep%8!=0))
         assert 0<=r["overlap"]<=(0 if method=="whole" else 1+int(rep%8!=0))
         assert len(r["nodes"])==4
         for node in r["nodes"]:
@@ -160,7 +166,7 @@ def extended(b):
                  sum(r["dirs"])/1e6 if t else "—")
 
 
-def replay(suite, pack):
+def replay(suite, pack, *, archive=None, expected=None):
     mode=suite
     if mode in ("volume","extended"):
         suite="w16"
@@ -170,6 +176,8 @@ def replay(suite, pack):
     if mode=="extended":
         pairs=[("N1","extended-0"),("N1","extended-1")]
         path=Path("docs/w16/extended.jsonl.gz")
+    if archive is not None:
+        path=archive
     if pack:
         batches=[capture(mode,*pair) for pair in pairs]
     else:
@@ -178,7 +186,10 @@ def replay(suite, pack):
     assert [(b["route"],b["kind"]) for b in batches]==pairs
     assert len({b["run"] for b in batches})==len(pairs)
     assert len({(b["base"],b["digest"]) for b in batches})==1
-    print(f'# Linux ARM64 · {suite.upper()}\n\nalpha.2 build `{batches[0]["base"]}`\n')
+    if expected is not None:
+        assert all((b["base"],b["digest"])==expected for b in batches), "unexpected ARM64 binaries"
+    heading = "###" if archive is not None else "#"
+    print(f'{heading} Linux ARM64 · {suite.upper()}\n\nalpha.2 build `{batches[0]["base"]}`\n')
     print(f'Lab build `{batches[0]["digest"]}`\n')
     if mode=="extended":
         assert "volume" not in batches[0] and batches[1]["volume"] in ("ext2/ext3","ext4","xfs","btrfs")
@@ -200,11 +211,15 @@ def replay(suite, pack):
     for b in batches:
         assert b["arch"]=="aarch64" and re.fullmatch(r"rff-[0-9a-f]{16}", b["run"])
         assert all(re.fullmatch("[0-9a-f]{64}",b[k]) for k in ("digest","base"))
-        (extended if mode=="extended" else w16 if suite=="w16" else w17)(b)
+        if suite=="w16":
+            (extended if mode=="extended" else w16)(b)
+        else:
+            w17(b, mode=="cross")
     if pack:
         raw="".join(json.dumps(b,separators=(",",":"))+"\n" for b in batches)
         with path.open("xb") as out:
             out.write(gzip.compress(raw.encode(),mtime=0))
+    return batches
 
 
 if __name__=="__main__":
