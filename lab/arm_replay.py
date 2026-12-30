@@ -26,8 +26,8 @@ def digest(name, folder):
     return hashlib.sha256(data).hexdigest()
 
 
-def capture(suite, route, kind):
-    root = folder = Path("dist/cross" if suite=="cross" else "dist/arm")
+def capture(suite, route, kind, *, root=None):
+    root = folder = root or Path("dist/cross" if suite=="cross" else "dist/arm")
     if suite=="cross":
         suite="w17"
     if suite=="volume":
@@ -99,14 +99,18 @@ def w16(b):
                  *(100*(total(name)/total(ref)-1) for ref in variants[:2]))
 
 
-def w17(b, cross=False):
+def w17(b, cross=False, *, reuse=False):
     faults(b)
     methods = ("bulk","parallel","read16","wide") if cross else METHODS
+    if reuse:
+        methods = ("bulk","reuse")
     groups={m:[] for m in methods}
     assert len(b["samples"])==33*len(methods)
     for i,r in enumerate(b["samples"]):
         rep,pos=divmod(i,len(methods))
-        if cross:
+        if reuse:
+            method = methods[pos if (rep+b["kind"])%2 else 1-pos]
+        elif cross:
             method=methods[(rep+2*b["kind"]+(0,1,3,2)[pos])%4]
         else:
             method=list(permutations(METHODS))[(rep+3*b["kind"])%6][pos]
@@ -117,9 +121,15 @@ def w17(b, cross=False):
         assert sum(r[k] for k in PHASES)==r["ns"]<=r["span"]
         assert r["rss_kib"]>0 and r["stage_bytes"]>=64*MIB
         upload=64 if method=="whole" else 5
-        assert (r["download"],r["upload"],r["copied"])==(64*MIB,upload*MIB,(64-upload)*MIB)
-        assert r["http"]>(64+upload)*MIB
-        assert r["requests"]==(10 if method=="whole" else (19 if method in ("bulk","parallel") else 15)+int(rep%8!=0))
+        hit = method=="reuse" and rep>0
+        download = 0 if hit else 64*MIB
+        assert (r["download"],r["upload"],r["copied"])==(download,upload*MIB,(64-upload)*MIB)
+        assert r["http"]>download+upload*MIB
+        calls = 19 if method in ("bulk","parallel","reuse") else 15
+        if hit:
+            calls -= 7  # One GET 304 replaces eight GET 206 responses.
+            assert r["http"] < 6*MIB
+        assert r["requests"]==(10 if method=="whole" else calls+int(rep%8!=0))
         assert 0<=r["overlap"]<=(0 if method=="whole" else 1+int(rep%8!=0))
         assert len(r["nodes"])==4
         for node in r["nodes"]:

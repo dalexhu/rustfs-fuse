@@ -89,13 +89,18 @@ def slow_copies():
             thread.join()
 
 
-def collect():
+def collect(expect_probe=False):
     time.sleep(.025)
     upload = copied = download = calls = http = 0
     copies = []
+    probes = 0
     for line in events:
         method, code, length, body, request, response, _, bounds, end, duration = line.split()
-        assert 200 <= int(code) < 300, (method, code)
+        if method=="GET" and code=="304":
+            probes += 1
+            assert int(body)==0
+        else:
+            assert 200 <= int(code) < 300, (method, code)
         calls += 1
         http += int(request) + int(response)
         if code == "206":
@@ -107,6 +112,7 @@ def collect():
             copies.append((finish - int(duration.replace(".", "")), finish))
         elif method == "PUT":
             upload += int(length)
+    assert probes == int(expect_probe)
     # Nginx logs millisecond intervals. Ignore touching endpoints and
     # sub-millisecond requests. Count only overlapping clean copies.
     overlap = max((sum(a <= start < b for a,b in copies) for start,_ in copies), default=0)

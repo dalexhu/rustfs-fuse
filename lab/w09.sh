@@ -33,7 +33,7 @@ docker run -d --label "$label" --network "container:$gateway" -v "$counts:/count
 platform=linux/amd64
 arm_mount=()
 if [[ ${RFF_ARM_TRIAL:-} == 1 ]]; then
-  [[ $suite == w16 || ( $suite == w17client && $W17_SMART =~ ^[89]$ ) ]]
+  [[ $suite == w16 || ( $suite == w17client && $W17_SMART =~ ^(8|9|reuse)$ ) ]]
   platform=linux/arm64
   if [[ $suite == w16 && ${RFF_ARM_VOLUME:-} == 1 ]]; then
     stage_volume=$(docker volume create --label "$label")
@@ -102,7 +102,7 @@ if [[ $suite == w17client ]]; then
     rm /client
     install -m755 /pkg/w17 /client
   '
-  if [[ ${W17_SMART:-} =~ ^[6789]$ ]]; then
+  if [[ ${W17_SMART:-} =~ ^([6789]|reuse)$ ]]; then
     FUSE_CYCLE=1 python3 -Bu server_host.py "$run" "$route" "$gateway" "$W17_MODE" "$W17_ROUND" \
       docker exec -i -u tester -e W17_SMART -e W17_MODE -e W17_ROUND -e BENCH_ROUTE="$route" "$worker" \
       timeout 1800 python3 -Bu /lab/edit_cycle.py
@@ -127,7 +127,7 @@ elif [[ $suite == w16 ]]; then
     [[ $route == N1 && $W16_MODE == smoke ]]
     script=write_regression.py
   fi
-  docker exec -u tester -e RFF_VERIFY_ALL=0 -e RFF_SYNC_TRACE="${W16_POLICY:-pipeline}" -e W16_GROUP -e W16_DIGEST -e W16_MODE -e W16_ROUND \
+  docker exec -u tester -e RFF_VERIFY_ALL=0 -e RFF_PUT_HASH -e RFF_SYNC_TRACE="${W16_POLICY:-pipeline}" -e W16_GROUP -e W16_DIGEST -e W16_MODE -e W16_ROUND \
     -e BENCH_ROUTE="$route" "$worker" timeout 2100 python3 -Bu /lab/"$script"
 elif [[ $suite == faults ]]; then
   source ./w10_control.sh

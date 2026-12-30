@@ -86,7 +86,17 @@ struct Open {
     write: bool,
     read: bool,
 }
+// One volatile, clean image per lab mount. No partial file can reach recovery.
+#[cfg(feature = "lab-multipart")]
+struct CleanImage {
+    key: String,
+    tag: String,
+    bytes: Vec<u8>,
+}
+
 struct Workspace {
+    #[cfg(feature = "lab-multipart")]
+    clean: Option<CleanImage>,
     store: S3Store,
     rt: Handle,
     root: PathBuf,
@@ -139,6 +149,8 @@ struct SyncTimes {
 struct Snapshot {
     bytes: Vec<u8>,
     digest: Option<String>,
+    #[cfg(feature = "lab-timing")]
+    checksum: Option<String>,
     times: [u128; 3],
 }
 
@@ -190,7 +202,11 @@ fn paired_snapshot(
     let mut bytes = vec![0; size];
     file.read_exact_at(&mut bytes, 0).map_err(local)?;
     let read = Timer::start();
-    let hash = journal::digest(&bytes);
+    use sha2::{Digest, Sha256};
+    let raw = Sha256::digest(&bytes);
+    let hash = journal::digest_text(&raw);
+    let checksum = (std::env::var("RFF_PUT_HASH").as_deref() == Ok("reuse"))
+        .then(|| aws_smithy_types::base64::encode(raw));
     let hashed = Timer::start();
     let (sync, temp) = std::thread::scope(|scope| -> Result<_> {
         let worker = std::thread::Builder::new()
@@ -208,6 +224,7 @@ fn paired_snapshot(
         Snapshot {
             bytes,
             digest: None,
+            checksum,
             times: [sync, read.since(&start), hashed.since(&read)],
         },
         temp,
@@ -237,6 +254,8 @@ fn snapshot(file: &File, size: usize) -> Result<Snapshot> {
     Ok(Snapshot {
         bytes,
         digest,
+        #[cfg(feature = "lab-timing")]
+        checksum: None,
         times: [synced.since(&start), read.since(&synced), read.ns()],
     })
 }
@@ -288,6 +307,8 @@ fn hash_window(file: &File, size: usize, lo: usize, hi: usize) -> Result<Snapsho
     }
     Ok(Snapshot {
         bytes,
+        #[cfg(feature = "lab-timing")]
+        checksum: None,
         digest: Some(journal::digest_text(&hash.finalize())),
         times: [0; 3],
     })
@@ -526,6 +547,45 @@ impl Workspace {
             && self.store.identity().1.starts_with("rff-")
             && std::env::var("RFF_BATCH_READ").is_ok_and(|v| choices.contains(&v.as_str()))
     }
+    #[cfg(feature = "lab-multipart")]
+    fn reuse_clean(&mut self, id: u64) -> Result<bool> {
+        let Some(image) = self.clean.take() else {
+            return Ok(false);
+        };
+        let n = self.node(id)?;
+        if n.key != image.key
+            || n.tag.as_ref() != Some(&image.tag)
+            || n.size != image.bytes.len() as u64
+            || n.size != n.base_size
+            || !n.linked
+            || n.dirty
+            || n.failed.is_some()
+            || !self.batch_option(&["reuse"])
+        {
+            return Ok(false);
+        }
+        let allowed = self
+            .rt
+            .block_on(async {
+                let (guard, probe) = tokio::join!(
+                    self.store.plain_version(&n.key, &image.tag, n.size),
+                    self.store.can_skip_body(&n.key, &image.tag)
+                );
+                guard.and(probe)
+            })
+            .map_err(remote)?;
+        if !allowed {
+            return Ok(false);
+        }
+        let file = self.create_stage(id)?;
+        if let Err(e) = file.write_all_at(&image.bytes, 0) {
+            let _ = fs::remove_file(self.disk(id));
+            return Err(local(e));
+        }
+        self.edit(id)?.file = Some(file);
+        Ok(true)
+    }
+
     fn stage(&mut self, id: u64) -> Result<()> {
         let n = self.node(id)?;
         if n.dir {
@@ -535,6 +595,12 @@ impl Workspace {
             return Ok(());
         }
         self.capacity(id, n.size)?;
+        #[cfg(feature = "lab-multipart")]
+        if self.reuse_clean(id)? {
+            return Ok(());
+        }
+        #[cfg(feature = "lab-multipart")]
+        let n = self.node(id)?;
         // One bounded If-Match read may overlap read-only checks. Never create
         // or expose a local stage until all remote conditions have passed.
         let first = if eager(n.size)
@@ -574,7 +640,7 @@ impl Workspace {
                 if self.batch_option(&["wide", "read16"]) && n.size >= 16 * MAX_READ {
                     // One request at a time retains the existing 16 MiB batch cap.
                     (1, 16 * MAX_READ)
-                } else if self.batch_option(&["1", "parallel"]) && n.size >= 8 * MAX_READ {
+                } else if self.batch_option(&["1", "parallel", "reuse"]) && n.size >= 8 * MAX_READ {
                     (2, 8 * MAX_READ)
                 } else {
                     (if pipeline() { 4 } else { 1 }, MAX_READ)
@@ -919,7 +985,13 @@ impl Workspace {
         let started = Timer::start();
         let tag = self
             .rt
-            .block_on(self.store.put_version(&key, tag.as_deref(), data))
+            .block_on(self.store.put_version(
+                &key,
+                tag.as_deref(),
+                data,
+                #[cfg(feature = "lab-timing")]
+                draft.checksum,
+            ))
             .map_err(remote)?;
         times.put = started.ns();
         let started = Timer::start();
@@ -953,6 +1025,8 @@ impl Workspace {
         if !n.dirty {
             return Ok(());
         }
+        #[cfg(feature = "lab-multipart")]
+        let retain = self.batch_option(&["reuse"]) && n.linked && n.size >= 8 * MAX_READ;
         let mut intent = self.intent(id, None)?;
         let mut times = SyncTimes::default();
         let result = self.publish(id, &mut intent, &mut times);
@@ -1006,6 +1080,23 @@ impl Workspace {
                 #[cfg(feature = "lab-multipart")]
                 {
                     n.changes = Default::default();
+                    // Charge the optional copy to fsync. A cache miss or local read
+                    // failure after acknowledgement must not undo a successful save.
+                    self.clean = if retain {
+                        let mut bytes = Vec::new();
+                        let len = n.size as usize;
+                        bytes.try_reserve_exact(len).ok().and_then(|_| {
+                            bytes.resize(len, 0);
+                            n.file.as_ref()?.read_exact_at(&mut bytes, 0).ok()?;
+                            Some(CleanImage {
+                                key: n.key.clone(),
+                                tag: n.tag.clone()?,
+                                bytes,
+                            })
+                        })
+                    } else {
+                        None
+                    };
                 }
                 Ok(())
             }
@@ -1198,6 +1289,8 @@ pub async fn serve(store: S3Store, mount: PathBuf, stage: PathBuf, quota: u64) -
         next: 0,
         #[cfg(feature = "lab-multipart")]
         policy: Default::default(),
+        #[cfg(feature = "lab-multipart")]
+        clean: None,
         cleanup_failed: false,
     };
     workspace
@@ -1252,6 +1345,8 @@ mod tests {
             next: 0,
             #[cfg(feature = "lab-multipart")]
             policy: Default::default(),
+            #[cfg(feature = "lab-multipart")]
+            clean: None,
             cleanup_failed: false,
         };
         ws.insert(Node::new(String::new(), true)).unwrap();

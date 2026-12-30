@@ -307,6 +307,7 @@ impl S3Store {
         key: &str,
         tag: Option<&str>,
         data: Vec<u8>,
+        #[cfg(feature = "lab-timing")] checksum: Option<String>,
     ) -> Result<String> {
         // Reserve the usual request allowance plus one second per started
         // MiB. Only this conditional PUT gets the larger deadline.
@@ -321,6 +322,17 @@ impl S3Store {
             Some(t) if crate::file::strong_tag(t) => request.if_match(t),
             None => request.if_none_match("*"),
             _ => return Err(StoreError::InvalidResponse),
+        };
+        #[cfg(feature = "lab-timing")]
+        let request = if self.endpoint.trim_end_matches('/') == "http://127.0.0.1:9080"
+            && self.bucket.starts_with("rff-")
+        {
+            if checksum.is_some() {
+                eprintln!("reuse PUT checksum");
+            }
+            request.set_checksum_sha256(checksum)
+        } else {
+            request
         };
         crate::lab_event("PUT");
         request

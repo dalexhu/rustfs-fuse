@@ -30,11 +30,16 @@ def save_pair(op, size, rep, number, route, storage=False):
     original = b"a" * (size - 1) + b"\n"
     control = {"linked":"buffered","buffered":"barrier","barrier":"direct","direct":"paired","paired":"data","data":"retire","retire":"eager"}.get(os.environ["RFF_SYNC_TRACE"], "serial")
     order = list(permutations(("base", control, "w16")))[(rep + 3*number) % 6]
+    hashing = os.environ["W16_GROUP"]=="hash"
+    if hashing:
+        order = ("linked","w16") if (rep+number)%2 else ("w16","linked")
     if storage:
         order = ("disk","ram") if (rep+number)%2 else ("ram","disk")
     for variant in order:
         assert put(key, original) == 200
         mode = control if variant == control else os.environ["RFF_SYNC_TRACE"]
+        if hashing:
+            env["RFF_PUT_HASH"] = "reuse" if variant=="w16" else "control"
         env["RFF_SYNC_TRACE"] = mode
         env["RFF_OPEN_TRACE"] = str(int(control in ("paired","direct","barrier","buffered")))
         env["RFF_BARRIER_TRACE"] = str(int(control in ("direct","barrier","buffered")))
@@ -61,6 +66,9 @@ def save_pair(op, size, rep, number, route, storage=False):
                     trace.seek(0)
                     rec, = [r.split() for r in trace if r.startswith(b"open_ns ")]
                     row["opening"] = dict(zip(("remote","temp","overlap","install"),map(int,rec[1:]),strict=True))
+                if hashing:
+                    trace.seek(0)
+                    assert sum(line==b"reuse PUT checksum\n" for line in trace)==int(variant=="w16")
                 row["policy"] = mode
                 names = "sync read hash guards prepare intent put ack finish".split()
                 row["trace"] = dict(zip(names, map(int, line[2:]), strict=True))
@@ -176,7 +184,7 @@ if __name__ == "__main__":
         assert os.environ["BENCH_ROUTE"]=="N1"
         for rep in range(123):
             save_pair("empty",4096,rep,2,"N1")
-    elif group=="local":
+    elif group in ("local","hash"):
         route=os.environ["BENCH_ROUTE"]
         assert os.environ["RFF_ARM_TRIAL"]=="1" and os.environ["RFF_SYNC_TRACE"]=="linked"
         cases={"N1":[("empty",MIB,1),("empty",4096,2),("rewrite",4096,1)],

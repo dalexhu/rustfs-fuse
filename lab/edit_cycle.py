@@ -22,6 +22,10 @@ cross = os.getenv("W17_SMART")=="9"
 if cross:
     assert full
     methods = ("bulk","parallel","read16","wide")
+reuse = os.getenv("W17_SMART")=="reuse"
+if reuse:
+    assert full
+    methods = ("bulk","reuse")
 if local:
     methods = ("bulk","wide","whole")
 
@@ -42,7 +46,7 @@ with ExitStack() as stack:
         assert put(method, bytes(body)) == 200
         env["RFF_BATCH_READ"] = str(int(method=="bulk"))
         env["RUSTFS_FUSE_LAB_COPY"] = "w17-"+("dsync" if method=="bulk" else method)
-        if cross:
+        if cross or reuse:
             env["RFF_BATCH_READ"] = "1" if method=="bulk" else method
             env["RUSTFS_FUSE_LAB_COPY"] = "w17-dsync"
         elif method in ("wide","whole"):
@@ -54,8 +58,10 @@ with ExitStack() as stack:
     for rep in range(33 if full else 1):
         offset = rep%8*PART + rep*7919 + 42
         body[offset] = 120
-        order = list(permutations(methods))[(rep+3*number)%6 if full else 0]
-        if cross:
+        order = list(permutations(methods))[(rep+3*number)%6 if full and not reuse else 0]
+        if reuse:
+            order = methods if (rep+number)%2 else methods[::-1]
+        elif cross:
             shift = (rep+2*number)%4
             order = [methods[(i+shift)%4] for i in (0,1,3,2)]
         elif bulk:
@@ -87,12 +93,33 @@ with ExitStack() as stack:
             monitor.join()
             rss = int(Path(f"/proc/{proc.pid}/status").read_text().split("VmHWM:")[1].split()[0])
             assert peak[0] >= len(body) and rss>0
-            traffic = collect()
-            assert traffic["download"] == len(body), traffic
-            assert traffic["upload"] == (5<<20 if method in ("dsync","bulk","wide","read16","parallel") else len(body)), traffic
+            hit = method=="reuse" and rep>0
+            traffic = collect(expect_probe=hit)
+            assert traffic["download"] == (0 if hit else len(body)), traffic
+            assert traffic["upload"] == (5<<20 if method in ("dsync","bulk","wide","read16","parallel","reuse") else len(body)), traffic
             assert traffic["copied"] + traffic["upload"] == len(body)
             assert read(method) == body
             check_pending()
             print(json.dumps(dict(run=bucket,route=os.environ["BENCH_ROUTE"],rep=rep,variant=method,
                                   offset=offset,rss_kib=rss,stage_bytes=peak[0],ns=end-start,open_ns=opened-start,write_ns=written-opened,
                                   sync_ns=synced-written,close_ns=end-synced,**traffic)),flush=True)
+
+    if reuse:
+        import errno
+        from rust_editor import fails
+        path = paths["reuse"][0]
+        assert put("reuse", b"z"*len(body)) == 200
+        fails(errno.ESTALE, lambda: os.open(path,os.O_RDWR))
+        assert read("reuse")==b"z"*len(body)
+
+if reuse:
+    assert put("no-reuse", bytes(body)) == 200
+    env["RFF_BATCH_READ"]="reuse"
+    with session() as (mnt, stage, _):
+        path = mnt/"no-reuse"
+        with path.open("r+b",buffering=0) as file:
+            assert file.write(b"y")==1
+            os.fsync(file)
+        fails(errno.EACCES, lambda: os.open(path,os.O_RDONLY))
+        assert not list(stage.glob("*.data"))
+        assert read("no-reuse")==b"y"+body[1:]

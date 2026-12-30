@@ -65,3 +65,5 @@ for stem in local native-1 native-2; do
 done
 python3 -B lab/w17_test.py -v
 ```
+
+[本地 PUT 与重复编辑实验](../arm-transfer/README.zh-CN.md)

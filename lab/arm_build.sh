@@ -9,7 +9,8 @@ trap 'rm -rf "$base"' EXIT
 ref=30bebb54e0ae188b77b3abebb7b5731e68eff901
 test "$(git rev-parse 'v0.2.0-alpha.2^{commit}')" = "$ref"
 git archive "$ref" | tar -x -C "$base"
-cmp Cargo.lock "$base/Cargo.lock"
+# Only the local timing feature adds a direct edge to an already locked crate.
+sed '/^name = "rustfs-fuse"$/,/^]$/ { /^ "aws-smithy-types",$/d; }' Cargo.lock | cmp - "$base/Cargo.lock"
 cargo fetch --locked --target aarch64-unknown-linux-gnu
 docker run --rm -u 0 -v "$PWD:/source" -v "$base:/baseline:ro" \
   -v "$HOME/.cargo/registry:/usr/local/cargo/registry:ro" \

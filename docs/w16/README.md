@@ -71,3 +71,5 @@ sha=$(gh run view "$RUN_ID" --json headSha --jq .headSha)
 python3 -B lab/summarize_w16.py "$work/raw" --pipeline --run "$RUN_ID" --commit "$sha" \
   --pack "$work/raw.jsonl.gz" >"$work/summary.md"
 ```
+
+[Local PUT and repeated edit trials](../arm-transfer/README.md)
