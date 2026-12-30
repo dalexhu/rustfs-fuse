@@ -2,7 +2,7 @@
 [[ $(docker info --format '{{.Architecture}}') =~ ^(aarch64|arm64)$ ]]
 case "$1-$2" in
   single-N1|ram-N1) nodes=("$gateway"); target=/data ;;
-  volumes-A|ram4-A|memory-A) nodes=("$run-1" "$run-2" "$run-3" "$run-4"); target=/data1 ;;
+  volumes-A|volumes-B|ram4-A|memory-A) nodes=("$run-1" "$run-2" "$run-3" "$run-4"); target=/data1 ;;
   *) exit 2 ;;
 esac
 for server in "${nodes[@]}"; do
@@ -13,7 +13,8 @@ echo '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutOb
 mc admin policy create lab "$run-storage" "$MC_CONFIG_DIR/storage.json" >/dev/null
 mc admin policy attach lab "$run-storage" --user "$READER" >/dev/null
 routes=()
-if [[ $2 == A ]]; then routes=(-e RFF_LAYOUT=D1 -e RFF_WRITER=A -e RFF_READ=A); fi
+if [[ $2 == B ]]; then [[ $5 == costs && $RFF_ROLES == meta ]]; fi
+if [[ $2 =~ ^(A|B)$ ]]; then routes=(-e RFF_LAYOUT=D1 -e RFF_WRITER="$2" -e RFF_READ="$2"); fi
 if [[ ${5:-} == costs ]]; then
   python3 -Bu cost_host.py "$run" "$2" "$gateway" "${4:?round}" \
     docker run --rm -i --label "$label" --network "container:$gateway" --platform linux/arm64 \

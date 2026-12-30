@@ -23,11 +23,17 @@ if cross:
     assert full
     methods = ("bulk","parallel","read16","wide")
 aligned = os.getenv("W17_SMART")=="aligned"
-park = aligned or os.getenv("W17_SMART")=="park"
+tail = os.getenv("W17_SMART")=="tail"
+slots = os.getenv("W17_SMART")=="slots"
+park = tail or slots or aligned or os.getenv("W17_SMART")=="park"
 reuse = park or os.getenv("W17_SMART")=="reuse"
 if reuse:
     assert full
     methods = ("park","aligned") if aligned else ("reuse","park") if park else ("bulk","reuse")
+if tail:
+    methods = ("park","tail")
+if slots:
+    methods = ("park","slots")
 if local:
     methods = ("bulk","wide","whole")
 
@@ -54,6 +60,10 @@ with ExitStack() as stack:
         elif method in ("wide","whole"):
             env["RFF_BATCH_READ"]="wide"
             env["RUSTFS_FUSE_LAB_COPY"]="w17-dsync" if method=="wide" else "w17-put"
+        if tail:
+            env.update(RFF_BATCH_READ="park",RFF_ALIGN_PART="tail" if method=="tail" else "5")
+        if slots:
+            env.update(RFF_BATCH_READ="park",RFF_COPY_FIRST=str(int(method=="slots")))
         if aligned:
             env.update(RFF_BATCH_READ="park",RFF_ALIGN_PART="8" if method=="aligned" else "5")
         mount, stage, proc = stack.enter_context(session(binary=BASE if method=="base" else "/client"))
@@ -61,6 +71,8 @@ with ExitStack() as stack:
     sleep(.1)
     for rep in range(33 if full else 1):
         offset = rep%8*PART + rep*7919 + 42
+        if tail:
+            offset = len(body)-(5<<20)+(rep*162731)%(5<<20)
         body[offset] = 120
         order = list(permutations(methods))[(rep+3*number)%6 if full and not reuse else 0]
         if reuse:
@@ -97,10 +109,10 @@ with ExitStack() as stack:
             monitor.join()
             rss = int(Path(f"/proc/{proc.pid}/status").read_text().split("VmHWM:")[1].split()[0])
             assert peak[0] >= len(body) and rss>0
-            hit = method in ("reuse","park","aligned") and rep>0
-            traffic = collect(expect_probe=hit)
+            hit = method in ("reuse","park","aligned","slots","tail") and rep>0
+            traffic = collect(expect_probe=hit, measure_parts=slots or tail)
             assert traffic["download"] == (0 if hit else len(body)), traffic
-            assert traffic["upload"] == (PART if method=="aligned" else 5<<20 if method in ("dsync","bulk","wide","read16","parallel","reuse","park") else len(body)), traffic
+            assert traffic["upload"] == (PART if method=="aligned" else 5<<20 if method in ("dsync","bulk","wide","read16","parallel","reuse","park","slots","tail") else len(body)), traffic
             assert traffic["copied"] + traffic["upload"] == len(body)
             assert read(method) == body
             check_pending()
@@ -119,7 +131,7 @@ with ExitStack() as stack:
 
 if reuse:
     assert put("no-reuse", bytes(body)) == 200
-    env["RFF_BATCH_READ"]="park" if aligned else candidate
+    env["RFF_BATCH_READ"]="park" if aligned or slots or tail else candidate
     with session() as (mnt, stage, _):
         path = mnt/"no-reuse"
         with path.open("r+b",buffering=0) as file:

@@ -53,7 +53,7 @@ def validate(batches):
 
 
 def tail(values):
-    assert len(values) in (30,60,90,180)
+    assert len(values) in (30,60,90,180,300)
     return sorted(values)[(95*len(values)+99)//100-1]
 
 

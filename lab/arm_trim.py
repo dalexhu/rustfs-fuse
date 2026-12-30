@@ -94,9 +94,9 @@ def resample(batches):
         line(mode,*(sorted(values)[idx] for idx in (49,999,1949)))
 
 
-def compare(batches,route):
+def compare(batches,route,method="aligned"):
     multipart = route=="park"
-    ref,mode=("park","aligned") if multipart else ("linked","pool")
+    ref,mode=("park",method) if multipart else ("linked","pool")
     def elapsed(row,phase):
         return row[{"total":"ns","sync":"sync_ns","open":"open_ns"}[phase]] if multipart else row["ns"][phase]
     def group(name):

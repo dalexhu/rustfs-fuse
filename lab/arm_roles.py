@@ -14,9 +14,9 @@ PAIRS=[(k,n) for n in (1,2) for k in ("single","volumes")]
 ROLES={"part","tmp","meta","object","other","unknown"}
 
 
-def save(name,batches):
+def save(name,batches,output=OUT):
     data="".join(json.dumps(b,separators=(",",":"))+"\n" for b in batches)
-    with (OUT/f"{name}.jsonl.gz").open("xb") as out:
+    with (output/f"{name}.jsonl.gz").open("xb") as out:
         out.write(gzip.compress(data.encode(),mtime=0))
 
 

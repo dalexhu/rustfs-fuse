@@ -6,7 +6,7 @@ from time import monotonic_ns, time_ns
 from write_contract import bucket, client, read, put
 
 route, number=sys.argv[1:]
-assert __debug__ and route in ("N1","A")
+assert __debug__ and route in ("N1","A","B")
 seed=b"a"*(4096 if route=="N1" else 1<<20)
 body=b"" if route=="N1" else b"x"+seed[1:]
 for mode in (("control","trace") if number=="1" else ("trace","control")):

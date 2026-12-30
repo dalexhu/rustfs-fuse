@@ -117,7 +117,7 @@ else
 fi
 mc mb "lab/$run" >/dev/null
 mc admin user add lab "$READER" "$READER_SECRET" >/dev/null
-if [[ ${3:-} == storage && $2 =~ ^(N1|A)$ ]]; then
+if [[ ${3:-} == storage && $2 =~ ^(N1|A|B)$ ]]; then
   source ./storage.sh
   exit 0
 fi

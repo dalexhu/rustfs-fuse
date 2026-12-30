@@ -66,7 +66,7 @@ def barriers():
             intervals.append([int(Decimal(m[1])*10**6),int(Decimal(m[3])*10**6),m[2]])
             if roles:
                 from sync_role import classify
-                intervals[-1].append(classify(line))
+                intervals[-1].append(classify(line,detail=sys.argv[2]=="meta"))
     return intervals
 
 

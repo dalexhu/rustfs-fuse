@@ -2,7 +2,7 @@
 import re
 
 
-def classify(line):
+def classify(line, detail=False):
     match = re.search(r"\(\d+<([^>]+)>",line)
     if not match:
         return "unknown"
@@ -11,6 +11,12 @@ def classify(line):
     if name.startswith("part."):
         return "part"
     if name.startswith("xl.meta"):
+        if detail:
+            if "/.rustfs.sys/tmp/" in path or "/.minio.sys/tmp/" in path:
+                return "meta_tmp"
+            if "/probe/" in path:
+                return "meta_object"
+            return "meta_other"
         return "meta"
     if "/.rustfs.sys/tmp/" in path or "/.minio.sys/tmp/" in path:
         return "tmp"

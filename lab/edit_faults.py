@@ -40,6 +40,9 @@ class Fault(BaseHTTPRequestHandler):
         if state.stage == "abort" and step == "copy":
             return self.reply(412)
         target = step == state.stage
+        if state.middle and step=="copy":
+            # Only inject into the prefix, keep the suffix a real peer request.
+            target = target and self.headers["x-amz-copy-source-range"].startswith("bytes=0-")
         if target and state.fault == "reject":
             if step == "complete":
                 # Race the real destination If-Match after the second guard.
@@ -69,7 +72,11 @@ class Fault(BaseHTTPRequestHandler):
 def exercise(server, step, fault):
     key = "fault-"+step+"-"+fault
     original = bytes(4*PART)
-    draft = b"x"+original[1:]
+    server.middle=os.getenv("W17_SMART_ORIG")=="slots"
+    offset=PART if server.middle else 0
+    if os.getenv("W17_SMART_ORIG")=="tail":
+        offset=len(original)-4096
+    draft = original[:offset]+b"x"+original[offset+1:]
     assert put(key, original) == 200
     check_pending()
     server.stage,server.fault,server.key = step,fault,key
@@ -87,7 +94,7 @@ def exercise(server, step, fault):
             assert os.path.ismount(mount)
             fd = os.open(mount/key,os.O_RDWR)
             try:
-                assert os.pwrite(fd,b"x",0)==1
+                assert os.pwrite(fd,b"x",offset)==1
                 try:
                     os.fsync(fd)
                 except OSError as error:
@@ -111,7 +118,13 @@ def exercise(server, step, fault):
                     proc.kill()
                     proc.wait()
         assert rc == (-9 if fault=="kill" else 1)
-        assert server.calls.count(step)==1 and all(server.calls.count(k)<=1 for k in set(server.calls))
+        copies=server.calls.count("copy")
+        if server.middle:
+            assert copies in ((1,2) if step=="copy" and fault=="kill" else (2,)),server.calls
+        else:
+            assert copies<=1
+        assert server.calls.count(step)==(copies if step=="copy" else 1)
+        assert all(server.calls.count(k)<=1 for k in set(server.calls)-{"copy"})
         assert server.code == (412 if fault=="reject" else 204 if step=="abort" else 200), (step,server.code)
         progress = json.loads(next(stage.glob("*.json")).read_bytes())["multipart"]
         expected = ("aborting" if step=="abort" else "completing" if step=="complete" and fault!="reject"
@@ -155,6 +168,10 @@ if __name__=="__main__":
     compact_edges()
     if os.getenv("W17_SMART_ORIG") in ("reuse","park"):
         env["RFF_BATCH_READ"]=os.environ["W17_SMART_ORIG"]
+    if os.getenv("W17_SMART_ORIG")=="tail":
+        env.update(RFF_BATCH_READ="park",RFF_ALIGN_PART="tail")
+    if os.getenv("W17_SMART_ORIG")=="slots":
+        env.update(RFF_BATCH_READ="park",RFF_COPY_FIRST="1")
     if os.getenv("W17_SMART_ORIG")=="aligned":
         env.update(RFF_BATCH_READ="park",RFF_ALIGN_PART="8")
     if os.getenv("W17_SMART_ORIG")=="9":

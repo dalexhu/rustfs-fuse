@@ -38,11 +38,31 @@ impl Changes {
         compact: bool,
         minimal: bool,
     ) -> Vec<(usize, usize, bool)> {
+        if compact
+            && minimal
+            && std::env::var("RFF_ALIGN_PART").as_deref() == Ok("tail")
+            && let Some(plan) = self.tail_plan(size)
+        {
+            return plan;
+        }
         if minimal && std::env::var("RFF_ALIGN_PART").as_deref() == Ok("8") {
             self.plan(size, compact, minimal, PART)
         } else {
             self.ranges(size, compact, minimal)
         }
+    }
+    // End-anchor only when it removes a suffix without enlarging the upload.
+    // Truncation and disjoint dirty blocks invalidate the single-block mask.
+    fn tail_plan(self, size: usize) -> Option<Vec<(usize, usize, bool)>> {
+        if !(4 * PART..=8 * PART).contains(&size)
+            || !size.is_multiple_of(PART)
+            || self.0.count_ones() != 1
+        {
+            return None;
+        }
+        let (lo, hi) = self.1?;
+        let start = size - (5 << 20);
+        (lo >= start && lo < hi && hi <= size).then(|| vec![(0, start, false), (start, size, true)])
     }
     fn plan(
         self,
@@ -231,6 +251,7 @@ fn policy_bounds_and_latency_shift() {
 #[derive(Clone, Copy)]
 enum Schedule {
     Fixed(usize),
+    CopyFirst,
     Adaptive(u8),
 }
 
@@ -357,6 +378,36 @@ async fn send_batches<F: Future<Output = Result<String>>>(
 ) -> Result<()> {
     let width = match schedule {
         Schedule::Fixed(width) => width,
+        Schedule::CopyFirst => {
+            // Compact prefix, dirty window, suffix. Admit the upload when
+            // either copy frees a slot. Always drain before aborting.
+            if count != 3 {
+                return Err(StoreError::InvalidResponse);
+            }
+            let mut prefix = std::pin::pin!(send(0));
+            let mut suffix = std::pin::pin!(send(2));
+            let (first, done, other) = tokio::select! {
+                value=&mut prefix => (0,value,suffix),
+                value=&mut suffix => (2,value,prefix),
+            };
+            let tag = match done {
+                Ok(tag) => tag,
+                Err(err) => {
+                    let _ = other.await;
+                    return Err(err);
+                }
+            };
+            let (remaining, dirty) = tokio::join!(other, send(1));
+            let second = remaining?;
+            let (left, right) = if first == 0 {
+                (tag, second)
+            } else {
+                (second, tag)
+            };
+            record(0, left)?;
+            record(1, dirty?)?;
+            return record(2, right);
+        }
         Schedule::Adaptive(dirty) => return adaptive(count, dirty, send, record).await,
     };
     for first in (0..count).step_by(width) {
@@ -457,6 +508,9 @@ impl S3Store {
             checkpoint(&state)?;
             let mut completed = Vec::new();
             let schedule = match std::env::var("RUSTFS_FUSE_LAB_COPY").as_deref() {
+                Ok("w17-dsync") if std::env::var("RFF_COPY_FIRST").as_deref()==Ok("1")
+                && matches!(ranges.as_slice(), [(_,_,false), (lo, hi,true), (_,_,false)] if hi-lo==5<<20)
+                => Schedule::CopyFirst,
                 Ok("w17-adaptive") => Schedule::Adaptive(changes.0),
                 Ok(
                     "w17-parallel" | "w17-smart" | "w17-compact" | "w17-minimal" | "w17-wave"
@@ -732,6 +786,52 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn two_slots_drain_and_record_in_order() {
+        use std::cell::RefCell;
+        for fast in [0, 2] {
+            for fail in [None, Some(fast), Some(2 - fast), Some(1)] {
+                let events = RefCell::new(Vec::new());
+                let mut saved = Vec::new();
+                let result =
+                    send_batches(
+                        3,
+                        Schedule::CopyFirst,
+                        |i| {
+                            let events = &events;
+                            async move {
+                                events.borrow_mut().push(i);
+                                tokio::time::sleep(std::time::Duration::from_millis(
+                                    if i == fast { 1 } else { 10 },
+                                ))
+                                .await;
+                                events.borrow_mut().push(10 + i);
+                                if Some(i) == fail {
+                                    Err(StoreError::InvalidResponse)
+                                } else {
+                                    Ok(i.to_string())
+                                }
+                            }
+                        },
+                        |i, tag| {
+                            assert_eq!(tag, i.to_string());
+                            saved.push(i);
+                            Ok(())
+                        },
+                    )
+                    .await;
+                let history = events.into_inner();
+                assert_eq!(history[2], 10 + fast);
+                assert!(history.contains(&10) && history.contains(&12));
+                assert_eq!(history.contains(&1), fail != Some(fast));
+                assert_eq!(result.is_ok(), fail.is_none());
+                if fail.is_none() {
+                    assert_eq!(saved, [0, 1, 2]);
+                }
+            }
+        }
+    }
+
     #[test]
     fn upload_window_never_substitutes_missing_bytes() {
         let data = Payload {
@@ -742,6 +842,27 @@ mod tests {
         assert_eq!(data.part(10, 13).unwrap(), b"abc");
         assert!(data.part(9, 11).is_err());
         assert!(data.part(12, 14).is_err());
+    }
+
+    #[test]
+    fn tail_window_covers_only_safe_edits() {
+        for size in [4 * PART, 8 * PART] {
+            let start = size - (5 << 20);
+            let mut edits = Changes::default();
+            edits.mark(start, 1);
+            edits.mark(size - 1, 1);
+            assert_eq!(
+                edits.tail_plan(size),
+                Some(vec![(0, start, false), (start, size, true)])
+            );
+            assert!(edits.tail_plan(size - 1).is_none());
+            edits.mark(start - 1, 1);
+            assert!(edits.tail_plan(size).is_none());
+            let mut changed = Changes::default();
+            changed.mark(size - 10, 1);
+            changed.invalidate();
+            assert!(changed.tail_plan(size).is_none());
+        }
     }
 
     #[test]

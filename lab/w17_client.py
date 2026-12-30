@@ -89,10 +89,11 @@ def slow_copies():
             thread.join()
 
 
-def collect(expect_probe=False):
+def collect(expect_probe=False, measure_parts=False):
     time.sleep(.025)
     upload = copied = download = calls = http = 0
     copies = []
+    parts = []
     probes = 0
     for line in events:
         method, code, length, body, request, response, _, bounds, end, duration = line.split()
@@ -105,6 +106,9 @@ def collect(expect_probe=False):
         http += int(request) + int(response)
         if code == "206":
             download += int(body)
+        if measure_parts and method=="PUT":
+            stop=int(end.replace(".",""))
+            parts.append((stop-int(duration.replace(".","")),stop))
         if bounds.startswith("bytes="):
             lo, hi = map(int, bounds[6:].split("-"))
             copied += hi-lo+1
@@ -116,7 +120,11 @@ def collect(expect_probe=False):
     # Nginx logs millisecond intervals. Ignore touching endpoints and
     # sub-millisecond requests. Count only overlapping clean copies.
     overlap = max((sum(a <= start < b for a,b in copies) for start,_ in copies), default=0)
-    return dict(overlap=overlap, upload=upload, copied=copied, download=download, requests=calls, http=http)
+    extra={}
+    if measure_parts:
+        assert len(parts)==len(copies)+1
+        extra["part_peak"]=max(sum(a<=start<b for a,b in parts) for start,_ in parts)
+    return dict(**extra,overlap=overlap, upload=upload, copied=copied, download=download, requests=calls, http=http)
 
 
 def check_pending():

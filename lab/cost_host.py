@@ -8,7 +8,7 @@ import sys
 
 run,route,gateway,number,*command=sys.argv[1:]
 assert __debug__ and re.fullmatch(r"rff-[0-9a-f]{16}",run)
-assert route in ("N1","A") and number in ("1","2")
+assert route in ("N1","A","B") and number in ("1","2")
 nodes=[gateway] if route=="N1" else [f"{run}-{i}" for i in range(1,5)]
 
 
@@ -35,7 +35,7 @@ with ExitStack() as stack:
         stack.callback(p.kill)
         return p
 
-    roles=os.getenv("RFF_ROLES")=="1"
+    roles=os.getenv("RFF_ROLES") in ("1","meta")
     monitors=[]
     probes=[]
     device=None
@@ -54,7 +54,7 @@ with ExitStack() as stack:
                              "--network","none","--pid","container:"+node,"--user","10001:10001",
                              "--tmpfs","/tmp:rw,size=32m","-v",os.getcwd()+"/cost_node.py:/probe.py:ro",
                              *(["-v",os.getcwd()+"/sync_role.py:/sync_role.py:ro"] if roles else []),
-                             "local/rff-editor:dev","python3","-Bu","/probe.py",disk,*(["roles"] if roles else [])]))
+                             "local/rff-editor:dev","python3","-Bu","/probe.py",disk,*([os.environ["RFF_ROLES"]] if roles else [])]))
     worker=start(command)
     rows=[]
     for mode in (("control","trace") if number=="1" else ("trace","control")):
