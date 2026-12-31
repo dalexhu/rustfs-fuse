@@ -57,7 +57,7 @@ def expect(code, operation):
         raise AssertionError(f"expected {code}")
 
 
-def baseline(folder, trace, events):
+def baseline(folder, trace, events, ttl):
     def measure(label, count, operation):
         result = operation()
         # Each phase is synchronous. Allow nginx to finish logging the last reply.
@@ -76,6 +76,9 @@ def baseline(folder, trace, events):
         required = {"list": "readdir", "stat": "lookup_child", "open": "open",
                     "fstat": "getattr_file", "pread": "read"}
         assert calls[required[label]] >= count, (label, calls)
+        if ttl and label == "stat":
+            assert calls["list_attr_hit"] == count, calls
+            assert store == {"HEAD": 2 * count, "LIST": 2 * count, "GET": 0}
         if label == "pread":
             assert store["GET"] == 1
         print(json.dumps(dict(phase=label, count=count, fuse=calls, store=store,
@@ -95,7 +98,7 @@ def baseline(folder, trace, events):
         os.close(fd)
 
 
-def regression(folder):
+def regression(folder, ttl):
     path = folder / "00000"
     with path.open("rb", buffering=0) as old:
         assert len(old.read(8)) == 8
@@ -104,7 +107,12 @@ def regression(folder):
         assert path.stat().st_size == len(b"replacement")
         with path.open("rb", buffering=0) as fresh:
             assert fresh.read() == b"replacement"
+            if ttl:
+                assert len(os.listdir(folder)) == 10001
             phase("delete")
+            if ttl:
+                expect(errno.ENOENT, lambda: os.close(os.open(path, os.O_PATH)))
+                print("PASS deleted O_PATH ENOENT")
             expect(errno.ESTALE, lambda: os.pread(fresh.fileno(), 8, 0))
             expect(errno.ENOENT, path.stat)
             expect(errno.ENOENT, path.read_bytes)
@@ -124,6 +132,9 @@ def regression(folder):
         assert os.pread(handle.fileno(), 8, 0) == b"restored"
         phase("revoke")
         assert len(os.listdir(folder)) == 10001
+        if ttl:
+            expect(errno.EACCES, lambda: os.close(os.open(path, os.O_PATH)))
+            print("PASS revoked O_PATH EACCES")
         expect(errno.EACCES, path.stat)
         expect(errno.EACCES, lambda: os.close(os.open(path, os.O_RDONLY)))
         expect(errno.EACCES, lambda: os.pread(handle.fileno(), 8, 0))
@@ -174,10 +185,11 @@ def contention(folder, trace, events, enabled):
                                       head=wire["HEAD"], listing=wire["LIST"]), sort_keys=True))
 
 
-def run(enabled=False, compare=False):
+def run(enabled=False, compare=False, ttl=0):
     assert os.getuid() != 0
     env = dict(os.environ, AWS_ACCESS_KEY_ID=os.environ["READER"],
                AWS_SECRET_ACCESS_KEY=os.environ["READER_SECRET"], RUSTFS_FUSE_LAB_TRACE="1")
+    env["RUSTFS_FUSE_LAB_LIST_TTL_MS"] = str(ttl)
     env["RUSTFS_FUSE_LAB_COALESCE"] = "1" if enabled else "0"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "mount"
@@ -200,12 +212,20 @@ def run(enabled=False, compare=False):
                 # Exclude startup preflight.
                 trace.seek(0, 2)
                 events.seek(0, 2)
-                baseline(root / "small", trace, events)
+                baseline(root / "small", trace, events, ttl)
+                if ttl:
+                    time.sleep(ttl / 1000 + .1)
+                    assert (root / "small/00000").stat().st_size == 4096
+                    time.sleep(.1)
+                    calls = Counter(line.split()[1] for line in trace if line.startswith("lab "))
+                    assert not calls["list_attr_hit"] and calls["HEAD"] == 2, calls
+                    assert len(os.listdir(root / "small")) == 10001
+                    print("PASS TTL expired and refreshed")
                 if compare:
                     contention(root / "small", trace, events, enabled)
                     if not enabled:
                         return
-                regression(root / "small")
+                regression(root / "small", ttl)
                 time.sleep(.1)
                 statuses = Counter()
                 for line in events:
@@ -227,6 +247,8 @@ def run(enabled=False, compare=False):
 if __name__ == "__main__":
     if len(sys.argv) == 2:
         mutate(sys.argv[1])
+    elif os.environ.get("RFF_EXPERIMENT") == "reuse":
+        run(ttl=3000)
     elif os.environ.get("RFF_EXPERIMENT") == "coalesce":
         run(compare=True)
         run(enabled=True, compare=True)

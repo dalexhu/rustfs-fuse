@@ -28,6 +28,7 @@ mod coalesce;
 pub mod directory;
 pub mod executor;
 pub mod file;
+mod hints;
 pub mod inode;
 #[cfg(target_os = "linux")]
 pub mod mount;

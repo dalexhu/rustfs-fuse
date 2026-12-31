@@ -76,6 +76,14 @@ impl Entry {
         }
     }
     pub async fn lookup(&self, store: &impl ReadStore, name: &[u8]) -> Result<Self, LookupError> {
+        self.lookup_with_hints(store, name, None).await
+    }
+    pub(crate) async fn lookup_with_hints(
+        &self,
+        store: &impl ReadStore,
+        name: &[u8],
+        hints: Option<&crate::hints::Hints>,
+    ) -> Result<Self, LookupError> {
         if self.kind != Kind::Directory {
             return Err(LookupError::NotDirectory);
         }
@@ -98,6 +106,9 @@ impl Entry {
             return Err(StoreError::InvalidResponse.into());
         }
         if !page.objects.is_empty() {
+            if let Some(h) = hints {
+                h.invalidate(&key);
+            }
             return Ok(Self {
                 key: prefix,
                 kind: Kind::Directory,
@@ -105,9 +116,19 @@ impl Entry {
                 modified: self.modified,
             });
         }
-        let file = store.head(&key).await?;
+        // O_PATH can finish at lookup without issuing getattr or open.
+        // A LIST entry alone cannot authorize even this path-only handle.
+        let file = store.head(&key).await.inspect_err(|_| {
+            if let Some(h) = hints {
+                h.invalidate(&key);
+            }
+        })?;
         if file.key != key {
             return Err(StoreError::InvalidResponse.into());
+        }
+        if let Some(entry) = hints.and_then(|h| h.verified(&file)) {
+            crate::lab_event("list_attr_hit");
+            return Ok(entry);
         }
         Ok(Self {
             key,

@@ -1,0 +1,5 @@
+{"count": 1, "fuse": {"getattr_dir": 3, "lookup_root": 1, "opendir": 1, "readdir": 11, "releasedir": 1}, "phase": "list", "proxy": {"LIST": 12}, "store": {"GET": 0, "HEAD": 0, "LIST": 12}}
+{"count": 32, "fuse": {"getattr_dir": 64, "getattr_file": 32, "list_attr_hit": 32, "lookup_child": 32, "lookup_root": 32}, "phase": "stat", "proxy": {"HEAD": 32, "LIST": 64}, "store": {"GET": 0, "HEAD": 32, "LIST": 64}}
+{"count": 1, "fuse": {"getattr_dir": 2, "getattr_file": 1, "list_attr_hit": 1, "lookup_child": 1, "lookup_root": 1, "open": 1}, "phase": "open", "proxy": {"HEAD": 2, "LIST": 2}, "store": {"GET": 0, "HEAD": 2, "LIST": 2}}
+{"count": 1, "fuse": {"getattr_file": 1}, "phase": "fstat", "proxy": {"HEAD": 1}, "store": {"GET": 0, "HEAD": 1, "LIST": 0}}
+{"count": 1, "fuse": {"read": 1}, "phase": "pread", "proxy": {"GET": 1}, "store": {"GET": 1, "HEAD": 0, "LIST": 0}}

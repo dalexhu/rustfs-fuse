@@ -1,0 +1,7 @@
+PASS TTL expired and refreshed
+PASS deleted O_PATH ENOENT
+PASS replace, reopen, delete, stale handles
+PASS paginated conflict, directory wins, original handle intact
+PASS revoked O_PATH EACCES
+PASS list allowed, stat/open/read denied, reopen after restore
+PASS proxy observed 412, 404, HEAD/GET 403 and no writes

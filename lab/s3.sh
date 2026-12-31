@@ -165,7 +165,7 @@ POLICY
   smoke_package "$(mc cat "lab/$run/random" | openssl dgst -sha256 | awk '{print $NF}')" 0.1.0 random
   exit 0
 fi
-if [[ ${1:-} =~ ^(sdk|directory|metadata|coalesce|read|faults)$ ]]; then
+if [[ ${1:-} =~ ^(sdk|directory|metadata|coalesce|reuse|read|faults)$ ]]; then
   volume=$(docker volume create)
   if [[ -n ${RFF_BIN_DIR:-} ]]; then
     docker run --rm -v "$RFF_BIN_DIR/rustfs-fuse:/client:ro" -v "$RFF_BIN_DIR/sdk_probe:/probe:ro" \
@@ -181,11 +181,11 @@ if [[ ${1:-} =~ ^(sdk|directory|metadata|coalesce|read|faults)$ ]]; then
       cp target/debug/rustfs-fuse target/debug/examples/sdk_probe /fixtures/
     '
   fi
-  if [[ $1 == directory || $1 == metadata || $1 == coalesce ]]; then
+  if [[ $1 == directory || $1 == metadata || $1 == coalesce || $1 == reuse ]]; then
     docker run --rm --network "container:$server" -v "$PWD:/lab:ro" \
       -e BUCKET -e RUSTFS_ACCESS_KEY -e RUSTFS_SECRET_KEY local/rff-m1:dev \
       python3 /lab/seed.py directory >/dev/null
-    if [[ $1 == metadata || $1 == coalesce ]]; then
+    if [[ $1 == metadata || $1 == coalesce || $1 == reuse ]]; then
       cat > "$MC_CONFIG_DIR/list.json" <<POLICY
 {"Version":"2012-10-17","Statement":[
   {"Effect":"Allow","Action":[$bucket_actions],"Resource":["arn:aws:s3:::$run"]}

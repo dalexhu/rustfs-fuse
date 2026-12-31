@@ -195,6 +195,11 @@ by default and does not change the mount TTL.
 Ordinary CI does not request device access. See the [acceptance report and
 packaging instructions](docs/m5.zh-CN.md) and [T20 comparison](docs/t20/README.md).
 
+Run `bash lab/s3.sh reuse` on the same isolated host to reproduce the
+[LIST attribute experiment](docs/p04/README.md). The experiment is off by
+default. The verified path retains live permission checks and does not reduce
+the number of requests for a single-reader stat.
+
 ## Community / 参与贡献
 
 [Report a bug, suggest an improvement or ask a question](https://github.com/dalexhu/rustfs-fuse/issues/new/choose)

@@ -29,6 +29,7 @@ use tokio::{
 struct Files {
     store: S3Store,
     metadata: Metadata<S3Store>,
+    hints: Option<Arc<crate::hints::Hints>>,
     executor: Arc<Executor>,
     nodes: Arc<Inodes>,
     dirs: Handles<OnceCell<Snapshot>>,
@@ -117,12 +118,18 @@ impl Filesystem for Files {
         let name = name.as_bytes().to_vec();
         let store = self.metadata.clone();
         let dir = parent.clone();
+        let hints = self.hints.clone();
         self.executor.submit(
             Instant::now() + Duration::from_secs(10),
             move || {
+                let hints = hints.clone();
                 let (store, name, dir) = (store.clone(), name.clone(), dir.clone());
                 async move {
-                    match dir.entry.lookup(&store, &name).await {
+                    match dir
+                        .entry
+                        .lookup_with_hints(&store, &name, hints.as_deref())
+                        .await
+                    {
                         Err(LookupError::Store(e)) => Err(e),
                         r => Ok(r),
                     }
@@ -158,6 +165,7 @@ impl Filesystem for Files {
         crate::lab_event("getattr_file");
         let store = self.metadata.clone();
         let key = node.entry.key().to_owned();
+        let hints = self.hints.clone();
         self.executor.submit(
             Instant::now() + Duration::from_secs(10),
             move || {
@@ -165,7 +173,12 @@ impl Filesystem for Files {
                 async move { store.head(&key).await }
             },
             move |out| match out {
-                Err(e) => reply.error(errno(e)),
+                Err(e) => {
+                    if let Some(h) = hints {
+                        h.invalidate(node.entry.key());
+                    }
+                    reply.error(errno(e))
+                }
                 Ok(meta) => {
                     let mut current = node.entry.clone();
                     current.length = meta.length;
@@ -201,18 +214,26 @@ impl Filesystem for Files {
         let nodes = self.nodes.clone();
         let store = self.store.clone();
         let budget = self.budget.clone();
+        let hints = self.hints.clone();
         self.executor.submit(
             Instant::now() + Duration::from_secs(60),
             move || {
+                let hints = hints.clone();
                 let (nodes, store, budget, handle) =
                     (nodes.clone(), store.clone(), budget.clone(), handle.clone());
                 async move {
                     let result = handle
                         .state
                         .get_or_try_init(|| async {
-                            let snap =
-                                Snapshot::build(&store, &nodes, &handle.node, budget, 1000, 50000)
-                                    .await?;
+                            let snap = Snapshot::build_with_hints(
+                                &store,
+                                &nodes,
+                                &handle.node,
+                                budget,
+                                (1000, 50000),
+                                hints.as_deref(),
+                            )
+                            .await?;
                             if snap.skipped + snap.conflicts > 0 {
                                 eprintln!(
                                     "Directory snapshot skipped={} conflicts={}",
@@ -360,7 +381,13 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     let executor = Arc::new(executor);
     let enabled = std::env::var_os("RUSTFS_FUSE_LAB_COALESCE").as_deref() == Some("1".as_ref());
+    let hints = std::env::var("RUSTFS_FUSE_LAB_LIST_TTL_MS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .and_then(crate::hints::Hints::new)
+        .map(Arc::new);
     let fs = Files {
+        hints,
         metadata: Metadata::new(store.clone(), enabled),
         store,
         executor: executor.clone(),

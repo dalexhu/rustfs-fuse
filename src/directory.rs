@@ -58,6 +58,7 @@ struct Item {
     kind: Kind,
     size: u64,
     time: Option<SystemTime>,
+    tag: Option<String>,
 }
 struct Listing {
     items: BTreeMap<String, Item>,
@@ -74,6 +75,7 @@ impl Listing {
         size: u64,
         time: Option<SystemTime>,
         common: bool,
+        tag: Option<String>,
     ) -> Result<(), DirectoryError> {
         let tail = key
             .strip_prefix(prefix)
@@ -88,6 +90,7 @@ impl Listing {
                     kind: Kind::Directory,
                     size: 0,
                     time: None,
+                    tag: None,
                 },
             )
         } else if common {
@@ -99,6 +102,7 @@ impl Listing {
                     kind: Kind::File,
                     size,
                     time,
+                    tag: tag.filter(|_| time.is_some()),
                 },
             )
         };
@@ -107,6 +111,7 @@ impl Listing {
             return Ok(());
         }
         if let Some(old) = self.items.get_mut(name) {
+            old.tag = None;
             if old.kind != item.kind {
                 self.conflicts += 1;
                 if item.kind == Kind::Directory {
@@ -146,6 +151,17 @@ impl Snapshot {
         page_size: u16,
         limit: usize,
     ) -> Result<Self, DirectoryError> {
+        Self::build_with_hints(store, table, dir, budget, (page_size, limit), None).await
+    }
+    pub(crate) async fn build_with_hints(
+        store: &impl ReadStore,
+        table: &Inodes,
+        dir: &Arc<Node>,
+        budget: Budget,
+        (page_size, limit): (u16, usize),
+        hints: Option<&crate::hints::Hints>,
+    ) -> Result<Self, DirectoryError> {
+        let mut batch = hints.map(crate::hints::Hints::begin);
         let prefix = dir.entry.key();
         let mut listing = Listing {
             charge: Charge { budget, bytes: 0 },
@@ -167,10 +183,19 @@ impl Snapshot {
                 })
                 .await?;
             for object in page.objects {
-                listing.add(prefix, &object.key, object.length, object.modified, false)?;
+                listing.add(
+                    prefix,
+                    &object.key,
+                    object.length,
+                    object.modified,
+                    false,
+                    object.etag.filter(|t| {
+                        batch.is_some() && t.len() <= 128 && crate::file::strong_tag(t)
+                    }),
+                )?;
             }
             for key in page.prefixes {
-                listing.add(prefix, &key, 0, None, true)?;
+                listing.add(prefix, &key, 0, None, true, None)?;
             }
             if !page.truncated {
                 break;
@@ -196,6 +221,11 @@ impl Snapshot {
         }
         for (name, item) in listing.items {
             let entry = dir.entry.listed(&name, item.kind, item.size, item.time);
+            if let (Some(b), Some(tag)) = (&mut batch, item.tag)
+                && !b.add(&entry, tag)
+            {
+                batch = None;
+            }
             let node = table
                 .intern(dir, entry)
                 .map_err(|_| DirectoryError::Inodes)?;
@@ -205,6 +235,11 @@ impl Snapshot {
                 kind: item.kind,
                 _pin: Some(node),
             });
+        }
+        if let Some(b) = batch
+            && listing.skipped == 0
+        {
+            b.finish();
         }
         Ok(Self {
             rows,
