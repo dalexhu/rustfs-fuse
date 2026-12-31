@@ -12,17 +12,17 @@ from arm_roles import ROLES, events, exposure, save
 META={"meta_object","meta_tmp","meta_other"}
 
 
-def validate(batches):
-    assert len(batches)==len({b["run"] for b in batches})==4
+def validate(batches,layout=(("A",1,1),("A",2,1),("B",1,1),("B",2,1))):
+    assert len(batches)==len({b["run"] for b in batches})==len(layout)
     for idx,b in enumerate(deepcopy(batches)):
-        n=idx%2+1
+        writer,n,mib=layout[idx]
         for row in b["samples"]:
             for node in row["nodes"]:
                 labels=node.pop("roles")
                 assert isinstance(labels,list) and len(labels)==len(node["sync"])
                 assert set(labels)<=(ROLES-{"meta"})|META
                 assert (row["mode"]=="trace")==bool(labels)
-        costs.validate(b,"volumes",n,writer="AB"[idx//2])
+        costs.validate(b,"volumes",n,writer=writer,mib=mib)
 
 
 def waves(row):

@@ -94,6 +94,7 @@ def collect(expect_probe=False, measure_parts=False):
     upload = copied = download = calls = http = 0
     copies = []
     parts = []
+    clean_ranges = []
     probes = 0
     for line in events:
         method, code, length, body, request, response, _, bounds, end, duration = line.split()
@@ -112,6 +113,7 @@ def collect(expect_probe=False, measure_parts=False):
         if bounds.startswith("bytes="):
             lo, hi = map(int, bounds[6:].split("-"))
             copied += hi-lo+1
+            clean_ranges.append([lo,hi+1])
             finish = int(end.replace(".", ""))
             copies.append((finish - int(duration.replace(".", "")), finish))
         elif method == "PUT":
@@ -122,6 +124,8 @@ def collect(expect_probe=False, measure_parts=False):
     overlap = max((sum(a <= start < b for a,b in copies) for start,_ in copies), default=0)
     extra={}
     if measure_parts:
+        if os.getenv("W17_SMART")=="interior":
+            extra["bounds"]=sorted(clean_ranges)
         assert len(parts)==len(copies)+1
         extra["part_peak"]=max(sum(a<=start<b for a,b in parts) for start,_ in parts)
     return dict(**extra,overlap=overlap, upload=upload, copied=copied, download=download, requests=calls, http=http)

@@ -35,7 +35,7 @@ with ExitStack() as stack:
         stack.callback(p.kill)
         return p
 
-    roles=os.getenv("RFF_ROLES") in ("1","meta")
+    roles=os.getenv("RFF_ROLES") in ("1","meta","dispatch")
     monitors=[]
     probes=[]
     device=None
@@ -85,6 +85,11 @@ with ExitStack() as stack:
         t1=row.pop("end")//1000
         assert abs(t1-t0-row["ns"]/1000)<1000
         for node,spans in zip(row["nodes"],events,strict=True):
+            if os.getenv("RFF_ROLES")=="dispatch":
+                node["create"]=sorted([start-t0,min(t1,start+duration)-t0,role]
+                                      for start,duration,kind,role in spans
+                                      if kind=="open" and t0<=start<t1)
+                spans=[item for item in spans if item[2]!="open"]
             node["sync"]=[[max(0,start-t0),min(t1,start+duration)-t0,kind]
                           for start,duration,kind,*_ in spans if start<t1 and start+duration>t0]
             if roles:

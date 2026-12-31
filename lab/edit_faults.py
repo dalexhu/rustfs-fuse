@@ -72,10 +72,12 @@ class Fault(BaseHTTPRequestHandler):
 def exercise(server, step, fault):
     key = "fault-"+step+"-"+fault
     original = bytes(4*PART)
-    server.middle=os.getenv("W17_SMART_ORIG")=="slots"
+    server.middle=os.getenv("W17_SMART_ORIG") in ("slots","interior")
     offset=PART if server.middle else 0
     if os.getenv("W17_SMART_ORIG")=="tail":
         offset=len(original)-4096
+    if os.getenv("W17_SMART_ORIG")=="interior":
+        offset=PART+(6<<20)+42
     draft = original[:offset]+b"x"+original[offset+1:]
     assert put(key, original) == 200
     check_pending()
@@ -170,6 +172,8 @@ if __name__=="__main__":
         env["RFF_BATCH_READ"]=os.environ["W17_SMART_ORIG"]
     if os.getenv("W17_SMART_ORIG")=="tail":
         env.update(RFF_BATCH_READ="park",RFF_ALIGN_PART="tail")
+    if os.getenv("W17_SMART_ORIG")=="interior":
+        env.update(RFF_BATCH_READ="park",RFF_ALIGN_PART="interior")
     if os.getenv("W17_SMART_ORIG")=="slots":
         env.update(RFF_BATCH_READ="park",RFF_COPY_FIRST="1")
     if os.getenv("W17_SMART_ORIG")=="aligned":

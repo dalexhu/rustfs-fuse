@@ -13,9 +13,12 @@ echo '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutOb
 mc admin policy create lab "$run-storage" "$MC_CONFIG_DIR/storage.json" >/dev/null
 mc admin policy attach lab "$run-storage" --user "$READER" >/dev/null
 routes=()
-if [[ $2 == B ]]; then [[ $5 == costs && $RFF_ROLES == meta ]]; fi
+if [[ $2 == B ]]; then [[ $5 == costs && $RFF_ROLES =~ ^(meta|dispatch)$ ]]; fi
 if [[ $2 =~ ^(A|B)$ ]]; then routes=(-e RFF_LAYOUT=D1 -e RFF_WRITER="$2" -e RFF_READ="$2"); fi
 if [[ ${5:-} == costs ]]; then
+  if [[ ${RFF_ROLES:-} == dispatch && ${RFF_PAYLOAD_MIB:-} == 8 ]]; then
+    routes+=(-e RFF_PAYLOAD_MIB=8)
+  fi
   python3 -Bu cost_host.py "$run" "$2" "$gateway" "${4:?round}" \
     docker run --rm -i --label "$label" --network "container:$gateway" --platform linux/arm64 \
     -v "$PWD:/lab:ro" -u tester -e BUCKET -e READER -e READER_SECRET "${routes[@]}" \

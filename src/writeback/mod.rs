@@ -40,6 +40,8 @@ fn remote(e: StoreError) -> i32 {
     }
 }
 struct Node {
+    #[cfg(feature = "lab-timing")]
+    empty_send: std::cell::Cell<Option<(Intent, journal::Prepared)>>,
     key: String,
     dir: bool,
     tag: Option<String>,
@@ -57,6 +59,8 @@ struct Node {
 impl Node {
     fn new(key: String, dir: bool) -> Self {
         Self {
+            #[cfg(feature = "lab-timing")]
+            empty_send: Default::default(),
             key,
             dir,
             tag: None,
@@ -73,6 +77,8 @@ impl Node {
         }
     }
     fn changed(&mut self, size: u64) {
+        #[cfg(feature = "lab-timing")]
+        self.empty_send.set(None);
         self.size = size;
         self.modified = SystemTime::now();
         self.dirty = true;
@@ -540,7 +546,32 @@ impl Workspace {
             }
             let (prepared, temp_ns) = prepared.map_err(|_| EIO)?;
             let overlap_ns = started.ns();
-            self.install_prepared(id, Some(prepared?))?;
+            let prepared = prepared?;
+            #[cfg(feature = "lab-timing")]
+            let ahead = if self.store.identity().0.trim_end_matches('/') == "http://127.0.0.1:9080"
+                && self.store.identity().1.starts_with("rff-")
+                && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("linked")
+                && std::env::var("RFF_PUT_HASH").as_deref() == Ok("ahead")
+            {
+                let dir = self.root.clone();
+                let intent = self.intent(id, None)?;
+                Some(
+                    self.rt
+                        .spawn_blocking(move || journal::Prepared::empty_send(&dir, intent)),
+                )
+            } else {
+                None
+            };
+            let installed = self.install_prepared(id, Some(prepared));
+            #[cfg(feature = "lab-timing")]
+            if let Some(worker) = ahead {
+                // This is speculative. Failure falls back to a fresh Sending at fsync.
+                let candidate = self.rt.block_on(worker).ok().and_then(Result::ok);
+                if installed.is_ok() {
+                    self.node(id)?.empty_send.set(candidate);
+                }
+            }
+            installed?;
             if std::env::var("RFF_OPEN_TRACE").as_deref() == Ok("1") {
                 let install_ns = started.ns() - overlap_ns;
                 eprintln!("open_ns {remote_ns} {temp_ns} {overlap_ns} {install_ns}");
@@ -992,7 +1023,12 @@ impl Workspace {
                 && self.store.identity().0.trim_end_matches('/') == "http://127.0.0.1:9080"
                 && self.store.identity().1.starts_with("rff-")
                 && std::env::var("RFF_SYNC_TRACE").as_deref() == Ok("linked")
-                && std::env::var("RFF_PUT_HASH").as_deref() == Ok("pool");
+                && matches!(
+                    std::env::var("RFF_PUT_HASH").as_deref(),
+                    Ok("pool" | "ahead")
+                );
+            #[cfg(feature = "lab-timing")]
+            let ahead = n.empty_send.take();
             let (result, remote_result) = self.rt.block_on(async {
                 // No nested blocking-pool waits. Join both barriers even on a failed guard.
                 #[cfg(feature = "lab-timing")]
@@ -1007,7 +1043,18 @@ impl Workspace {
                             let start = Timer::start();
                             let hash = journal::digest(&[]);
                             let elapsed = start.ns();
-                            let temp = journal::Prepared::sync(&dir, id, &mut staged, hash)?;
+                            let temp = if let Some((saved, temp)) = ahead {
+                                let mut expected = staged.clone();
+                                expected.set_empty_send(hash);
+                                if saved != expected {
+                                    return Err(EIO);
+                                }
+                                staged = saved;
+                                eprintln!("prebuilt empty Sending");
+                                temp
+                            } else {
+                                journal::Prepared::sync(&dir, id, &mut staged, hash)?
+                            };
                             Ok::<_, i32>((staged, temp, elapsed))
                         }),
                         guards

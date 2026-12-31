@@ -128,6 +128,9 @@ jobs:
           python3 -B lab/arm_xl.py | diff - docs/arm-meta/xl.md
           python3 -B lab/arm_tail.py | diff - docs/arm-meta/tail.md
           python3 -B lab/arm_meta_test.py
+          python3 -B lab/arm_dispatch.py | diff - docs/arm-dispatch/fuse.md
+          python3 -B lab/arm_prepare.py | diff - docs/arm-dispatch/prepare.md
+          python3 -B lab/arm_dispatch_test.py
       - name: Check isolated lab features
         run: |
           cargo clippy --locked --offline --all-targets --all-features -- -D warnings

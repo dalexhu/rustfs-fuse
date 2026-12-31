@@ -19,7 +19,7 @@ pub(super) enum Phase {
     Cleanup,
     Deleting,
 }
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Intent {
     version: u8,
@@ -36,6 +36,13 @@ pub(super) struct Intent {
     sha256: Option<String>,
     confirmed: Option<String>,
     errno: Option<i32>,
+}
+#[cfg(feature = "lab-timing")]
+impl Intent {
+    pub(super) fn set_empty_send(&mut self, hash: String) {
+        self.phase = Phase::Sending;
+        self.sha256 = Some(hash);
+    }
 }
 pub(super) fn digest(bytes: &[u8]) -> String {
     digest_text(&Sha256::digest(bytes))
@@ -123,7 +130,7 @@ fn replace_record(dir: &Path, id: u64, record: &Intent, flags: i32, trace: bool)
 pub(super) struct Prepared {
     temp: PathBuf,
     #[cfg(feature = "lab-timing")]
-    anonymous: Option<File>,
+    anonymous: Option<(File, bool)>,
 }
 
 impl Prepared {
@@ -139,8 +146,17 @@ impl Prepared {
         file.sync_data().map_err(local)?;
         Ok(Self {
             temp: PathBuf::new(),
-            anonymous: Some(file),
+            anonymous: Some((file, false)),
         })
+    }
+
+    #[cfg(feature = "lab-timing")]
+    pub(super) fn empty_send(dir: &Path, mut intent: Intent) -> Result<(Intent, Self)> {
+        intent.set_empty_send(digest(&[]));
+        let mut prepared = Self::unnamed(dir, &serde_json::to_vec(&intent).map_err(|_| EIO)?)?;
+        // Link to .next first. The live Editing record must survive until rename.
+        prepared.anonymous.as_mut().ok_or(EIO)?.1 = true;
+        Ok((intent, prepared))
     }
 
     pub(super) fn sync(dir: &Path, id: u64, record: &mut Intent, hash: String) -> Result<Self> {
@@ -198,12 +214,17 @@ impl Prepared {
 
     pub(super) fn install(mut self, dir: &Path, id: u64) -> Result<()> {
         #[cfg(feature = "lab-timing")]
-        if let Some(file) = self.anonymous.take() {
+        if let Some((file, replace)) = self.anonymous.take() {
             use std::{ffi::CString, os::fd::AsRawFd};
             let parent = File::open(dir).map_err(local)?;
             let src =
                 CString::new(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(|_| EIO)?;
-            let name = CString::new(format!("{id}.json")).map_err(|_| EIO)?;
+            let leaf = if replace {
+                format!("{id}.next")
+            } else {
+                format!("{id}.json")
+            };
+            let name = CString::new(leaf.as_bytes()).map_err(|_| EIO)?;
             // SAFETY: both paths and descriptors remain live. Only follow the
             // kernel fd link. linkat refuses to replace an existing intent.
             if unsafe {
@@ -217,6 +238,11 @@ impl Prepared {
             } != 0
             {
                 return Err(local(io::Error::last_os_error()));
+            }
+            if replace {
+                self.temp = dir.join(leaf);
+                fs::rename(&self.temp, dir.join(format!("{id}.json"))).map_err(local)?;
+                self.temp.clear();
             }
             return sync_parent(&parent).map_err(local);
         }
@@ -603,6 +629,45 @@ mod tests {
         assert_eq!(
             fs::read(dir.join("7.json")).unwrap(),
             serde_json::to_vec(&value).unwrap()
+        );
+    }
+
+    #[cfg(feature = "lab-timing")]
+    #[test]
+    fn speculative_sending_is_private_until_install_and_invalidated_by_edits() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let saved = record();
+        persist(dir, 7, &saved).unwrap();
+        let candidate = match Prepared::empty_send(dir, saved.clone()) {
+            Err(EOPNOTSUPP) => return,
+            other => other.unwrap(),
+        };
+        let mut n = Node::new(saved.key.clone(), false);
+        n.empty_send.set(Some(candidate));
+        n.changed(1);
+        n.changed(0);
+        assert!(n.empty_send.take().is_none());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+        let file = dir.join("7.json");
+        let next = dir.join("7.next");
+        let (_, pending) = Prepared::empty_send(dir, saved.clone()).unwrap();
+        fs::write(&next, b"existing").unwrap();
+        assert_eq!(pending.install(dir, 7), Err(libc::EEXIST));
+        assert_eq!(fs::read(&next).unwrap(), b"existing");
+        fs::remove_file(&next).unwrap();
+        let (expected, pending) = Prepared::empty_send(dir, saved.clone()).unwrap();
+        assert_eq!(
+            fs::read(&file).unwrap(),
+            serde_json::to_vec(&saved).unwrap()
+        );
+        pending.install(dir, 7).unwrap();
+        assert!(!next.exists());
+        assert_eq!(expected.phase, Phase::Sending);
+        assert_eq!(expected.sha256, Some(digest(&[])));
+        assert_eq!(
+            fs::read(file).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
         );
     }
 

@@ -21,18 +21,18 @@ TRIALS = [(n,*cell) for n in range(1,6) for cell in ROUTES]
 TRIALS += [(n,"w17","A",1+(n-1)%2) for n in range(1,4)]
 
 
-def pins():
-    records=(OUT/"clients.sha256").read_text().splitlines()
+def pins(root=OUT):
+    records=(root/"clients.sha256").read_text().splitlines()
     result={k:v for v,k in (r.split() for r in records)}
     assert len(records)==3 and set(result)=={"base","w16","w17"}
     assert len(set(result.values()))==3 and all(re.fullmatch("[a-f0-9]{64}",v) for v in result.values())
     return result
 
 
-def validate(batches):
-    expected=pins()
-    assert len({b["run"] for b in batches})==len(TRIALS)==len(batches)
-    for (n,suite,route,kind),b in zip(TRIALS,batches,strict=True):
+def validate(batches,*,trials=TRIALS,expected=None,interior=False):
+    expected=expected or pins()
+    assert len({b["run"] for b in batches})==len(trials)==len(batches)
+    for (n,suite,route,kind),b in zip(trials,batches,strict=True):
         assert re.fullmatch("rff-[0-9a-f]{16}",b["run"])
         assert (b["trial"],b["route"],b["kind"],b["arch"])==(n,route,kind,"aarch64")
         assert b["base"]==expected["base"] and b["digest"]==expected["w17" if suite=="w17" else "w16"]
@@ -42,23 +42,23 @@ def validate(batches):
             assert "volume" not in b
         with redirect_stdout(StringIO()):
             if suite=="w17":
-                w17(b,slots=True)
+                w17(b,slots=not interior,interior=interior)
             elif kind=="safety":
                 w16(b)
             else:
                 early(b)
                 for r in b["samples"]:
                     assert r["trace"]["sync"]>0 and r["trace"]["hash"]>0
-                    if r["variant"]=="pool":
+                    if r["variant"] in ("pool","ahead"):
                         assert r["trace"]["read"]==0
 
 
-def tail_phases(batches):
+def tail_phases(batches,control="early"):
     print("\n## W16 · phase p95 and same-event costs (ms) / 分阶段及同次保存耗时\n")
     header("Round","Method","Open p95","Remote checks p95","Install p95","Directory sum p95",
            "Open at total p95","Sync at total p95","Prepare at total p95","PUT at total p95")
     for b in batches:
-        for method in ("linked","early","pool"):
+        for method in ("linked",control,"pool"):
             rows=[r for r in b["samples"] if r["rep"]>=3 and r["variant"]==method]
             slow=sorted(rows,key=lambda r:r["ns"]["total"])[56]
             line(b["trial"],method,tail([r["ns"]["open"] for r in rows])/1e6,

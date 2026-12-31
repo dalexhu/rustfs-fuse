@@ -45,12 +45,39 @@ impl Changes {
         {
             return plan;
         }
+        if compact
+            && minimal
+            && std::env::var("RFF_ALIGN_PART").as_deref() == Ok("interior")
+            && let Some(plan) = self.interior_plan(size)
+        {
+            return plan;
+        }
         if minimal && std::env::var("RFF_ALIGN_PART").as_deref() == Ok("8") {
             self.plan(size, compact, minimal, PART)
         } else {
             self.ranges(size, compact, minimal)
         }
     }
+    // The shifted 5 MiB window normally ends at the final dirty byte.
+    // Round both copy boundaries to MiB without widening the upload.
+    fn interior_plan(self, size: usize) -> Option<Vec<(usize, usize, bool)>> {
+        const UNIT: usize = 1 << 20;
+        const WIDTH: usize = 5 * UNIT;
+        let (lo, hi) = self.1?;
+        if !(4 * PART..=8 * PART).contains(&size)
+            || self.0.count_ones() != 1
+            || lo >= hi
+            || hi > size
+            || hi <= lo / PART * PART + WIDTH
+        {
+            return None;
+        }
+        let end = hi.div_ceil(UNIT) * UNIT;
+        let start = end - WIDTH;
+        (start >= WIDTH && start <= lo && end <= size - WIDTH)
+            .then(|| vec![(0, start, false), (start, end, true), (end, size, false)])
+    }
+
     // End-anchor only when it removes a suffix without enlarging the upload.
     // Truncation and disjoint dirty blocks invalidate the single-block mask.
     fn tail_plan(self, size: usize) -> Option<Vec<(usize, usize, bool)>> {
@@ -122,7 +149,7 @@ pub(crate) enum Step {
     Aborted,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Progress {
     pub step: Step,
@@ -842,6 +869,32 @@ mod tests {
         assert_eq!(data.part(10, 13).unwrap(), b"abc");
         assert!(data.part(9, 11).is_err());
         assert!(data.part(12, 14).is_err());
+    }
+
+    #[test]
+    fn interior_window_never_misses_a_dirty_byte() {
+        let m = 1 << 20;
+        let size = 8 * PART;
+        for part in 1..7 {
+            for delta in [5 * m, 5 * m + 1, 6 * m - 1, PART - 1] {
+                let pos = part * PART + delta;
+                let mut changes = Changes::default();
+                changes.mark(pos, 1);
+                let plan = changes.interior_plan(size).unwrap();
+                let (start, end, dirty) = plan[1];
+                assert!(dirty && start <= pos && pos < end);
+                assert_eq!((start % m, end % m, end - start), (0, 0, 5 * m));
+                assert_eq!(plan[0], (0, start, false));
+                assert_eq!(plan[2], (end, size, false));
+                changes.mark(part * PART, 1);
+                assert!(changes.interior_plan(size).is_none());
+            }
+        }
+        for offset in [0, PART + 1, size - 1] {
+            let mut changes = Changes::default();
+            changes.mark(offset, 1);
+            assert!(changes.interior_plan(size).is_none());
+        }
     }
 
     #[test]

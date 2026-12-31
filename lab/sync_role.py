@@ -23,3 +23,14 @@ def classify(line, detail=False):
     if name=="probe":
         return "object"
     return "other"
+
+
+def creation(line):
+    """Label successful writable opens only, discarding descriptor and path."""
+    if "O_CREAT" not in line or not ("O_RDWR" in line or "O_WRONLY" in line):
+        return None
+    opened=re.search(r"\)\s+= \d+<([^>]+)>",line)
+    if not opened:
+        return None
+    label=classify("(0<"+opened[1]+">)",detail=True)
+    return label if label in ("part","meta_tmp","meta_object") else None

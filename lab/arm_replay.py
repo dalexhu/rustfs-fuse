@@ -99,10 +99,12 @@ def w16(b):
                  *(100*(total(name)/total(ref)-1) for ref in variants[:2]))
 
 
-def w17(b, cross=False, *, reuse=False, park=False, aligned=False, slots=False, eof=False):
+def w17(b, cross=False, *, reuse=False, park=False, aligned=False, slots=False, eof=False, interior=False):
     faults(b)
     methods = ("bulk","parallel","read16","wide") if cross else METHODS
-    if eof:
+    if interior:
+        methods=("park","interior")
+    elif eof:
         methods=("park","tail")
     elif slots:
         methods=("park","slots")
@@ -116,34 +118,42 @@ def w17(b, cross=False, *, reuse=False, park=False, aligned=False, slots=False, 
     assert len(b["samples"])==33*len(methods)
     for i,r in enumerate(b["samples"]):
         rep,pos=divmod(i,len(methods))
-        if reuse or park or aligned or slots or eof:
+        if reuse or park or aligned or slots or eof or interior:
             method = methods[pos if (rep+b["kind"])%2 else 1-pos]
         elif cross:
             method=methods[(rep+2*b["kind"]+(0,1,3,2)[pos])%4]
         else:
             method=list(permutations(METHODS))[(rep+3*b["kind"])%6][pos]
-        assert set(r)==FIELDS|set(PHASES)|{"overlap","span","nodes","rss_kib","stage_bytes"}|({"part_peak"} if slots or eof else set())
+        assert set(r)==FIELDS|set(PHASES)|{"overlap","span","nodes","rss_kib","stage_bytes"}|({"part_peak","bounds"} if interior else {"part_peak"} if slots or eof else set())
         if slots or eof:
             limit=2 if method in ("slots","tail") or (not eof and rep%8==0) else 3
             assert type(r["part_peak"]) is int and 1<=r["part_peak"]<=limit
             assert r["overlap"]<=r["part_peak"]
         assert (r["run"],r["route"],r["round"],r["rep"],r["variant"])==(b["run"],"A",b["kind"],rep,method)
-        assert r["offset"]==(59*MIB+(rep*162731)%(5*MIB) if eof else rep%8*8*MIB+rep*7919+42)
+        if interior:
+            from interior import location
+            pos=location(rep)
+            assert r["offset"]==pos and 1<=pos//(8*MIB)<=6 and pos%(8*MIB)>=5*MIB
+            end=(pos//MIB+1)*MIB if method=="interior" else pos+1
+            assert r["bounds"]==[[0,end-5*MIB],[end,64*MIB]]
+            assert end-5*MIB<=pos<end and r["overlap"]<=r["part_peak"]<=3
+        else:
+            assert r["offset"]==(59*MIB+(rep*162731)%(5*MIB) if eof else rep%8*8*MIB+rep*7919+42)
         assert all(type(r[k]) is int and r[k]>0 for k in PHASES)
         assert sum(r[k] for k in PHASES)==r["ns"]<=r["span"]
         assert r["rss_kib"]>0 and r["stage_bytes"]>=64*MIB
         upload=64 if method=="whole" else 8 if method=="aligned" else 5
-        hit = method in ("reuse","park","aligned","slots","tail") and rep>0
+        hit = method in ("reuse","park","aligned","slots","tail","interior") and rep>0
         download = 0 if hit else 64*MIB
         assert (r["download"],r["upload"],r["copied"])==(download,upload*MIB,(64-upload)*MIB)
         assert r["http"]>download+upload*MIB
-        calls = 19 if method in ("bulk","parallel","reuse","park","aligned","slots","tail") else 15
+        calls = 19 if method in ("bulk","parallel","reuse","park","aligned","slots","tail","interior") else 15
         if hit:
             calls -= 7  # One GET 304 replaces eight GET 206 responses.
             assert r["http"] < (upload+1)*MIB
         if method=="aligned" and rep%8==7:
             calls-=1
-        extra=int(method=="park" if eof else rep%8!=0)
+        extra=1 if interior else int(method=="park" if eof else rep%8!=0)
         assert r["requests"]==(10 if method=="whole" else calls+extra)
         assert 0<=r["overlap"]<=(0 if method=="whole" else 1+extra)
         assert len(r["nodes"])==4

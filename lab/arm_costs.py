@@ -43,7 +43,7 @@ def union(row,kind=None):
     return total
 
 
-def validate(b,layout,n,writer='A'):
+def validate(b,layout,n,writer='A',mib=1):
     assert (b["layout"],b["number"])==(layout,n)
     assert re.fullmatch(r"rff-[0-9a-f]{16}",b["run"])
     count=1 if layout in ("single","ram") else 4
@@ -53,7 +53,7 @@ def validate(b,layout,n,writer='A'):
     for i,r in enumerate(b["samples"]):
         assert set(r)==set("route run rep mode ns size nodes vm idle idle_ns device round".split())
         assert (r["run"],r["round"],r["mode"],r["rep"])==(b["run"],n,modes[i//33],i%33)
-        assert (r["route"],r["size"])==(("N1",0) if count==1 else (writer,1<<20))
+        assert (r["route"],r["size"])==(("N1",0) if count==1 else (writer,mib<<20))
         assert re.fullmatch(r"\d+:\d+",r["device"])
         assert r["ns"]>0 and r["idle_ns"]>0 and len(r["nodes"])==count
         for window in (r["vm"],r["idle"]):

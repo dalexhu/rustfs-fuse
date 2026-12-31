@@ -17,7 +17,7 @@ LAYOUTS = ("single","ram","memory","ram4","volumes")
 
 
 def early(b):
-    guard = b["kind"] in ("guard","pool")
+    guard = b["kind"] in ("guard","pool","ahead")
     def tail95(values):
         if guard:
             assert len(values)==60
@@ -28,8 +28,8 @@ def early(b):
     checks = ["PASS successful PUT backends 1"] if route=="A" else []
     assert b["checks"]==checks+[f"PASS {route} complete, no remaining mounts","PASS cleanup "+b["run"]]
     assert len(b["samples"])==(189 if guard else 99)
-    candidate="pool" if b["kind"]=="pool" else "w16"
-    groups = {"linked":[],candidate:[],"early":[]}
+    candidate="pool" if b["kind"] in ("pool","ahead") else "w16"
+    groups = {"linked":[],candidate:[],"ahead" if b["kind"]=="ahead" else "early":[]}
     for i,row in enumerate(b["samples"]):
         rep,pos = divmod(i,3)
         name = list(permutations(groups))[rep%6][pos]

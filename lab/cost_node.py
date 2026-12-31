@@ -12,6 +12,7 @@ server = Path("/proc/1")
 assert __debug__ and server.joinpath("comm").read_text().strip()=="rustfs"
 device = sys.argv[1].split(":")
 roles=len(sys.argv)>2
+dispatch=roles and sys.argv[2]=="dispatch"
 trace = None
 
 
@@ -24,7 +25,7 @@ def switch(enabled):
     if enabled:
         assert not attached() and trace is None
         trace = subprocess.Popen(["strace",*(["-y"] if roles else []),"-ff","-qq","-ttt","-T","-e","signal=none",
-                                  "-e","trace=fsync,fdatasync,syncfs,msync","-o","/tmp/barrier","-p","1"])
+                                  "-e","trace=fsync,fdatasync,syncfs,msync"+(",openat" if dispatch else ""),"-o","/tmp/barrier","-p","1"])
     elif trace:
         trace.terminate()
         trace.wait(timeout=10)
@@ -59,6 +60,14 @@ def barriers():
     intervals=[]
     for path in Path("/tmp").glob("barrier.*"):
         for line in path.read_text().splitlines():
+            if dispatch and " openat(" in line:
+                from sync_role import creation
+                label=creation(line)
+                if label:
+                    m=re.fullmatch(r"(\d+\.\d+) openat\(.*\)\s+= \d+.* <(\d+\.\d+)>",line)
+                    assert m, "invalid creation interval"
+                    intervals.append([int(Decimal(m[1])*10**6),int(Decimal(m[2])*10**6),"open",label])
+                continue
             if not re.search(r"(?:fsync|fdatasync|syncfs|msync)\(",line):
                 continue
             m=re.fullmatch(r"(\d+\.\d+) (fsync|fdatasync|syncfs|msync)\(.*\)\s+= 0 <(\d+\.\d+)>",line)
@@ -66,7 +75,7 @@ def barriers():
             intervals.append([int(Decimal(m[1])*10**6),int(Decimal(m[3])*10**6),m[2]])
             if roles:
                 from sync_role import classify
-                intervals[-1].append(classify(line,detail=sys.argv[2]=="meta"))
+                intervals[-1].append(classify(line,detail=sys.argv[2] in ("meta","dispatch")))
     return intervals
 
 
