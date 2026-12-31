@@ -2,11 +2,11 @@
 
 [中文](alpha.3-readiness.zh-CN.md) · [Approved scope](v0.2.0-alpha.3.en.md) · [main CI](https://github.com/dalexhu/rustfs-fuse/actions/runs/52436862620)
 
-**Hold the release.** The current plan requires physical multi-host validation. No dedicated D2 hosts have been assigned. Independent hosted runners each running their own four-node cluster provide repeated single-host observations. They do not form a D2 cluster.
+**Hold the release.** The current plan requires multi-host validation on physical servers or on VMs across separate physical hypervisors. No D2 hosts have been assigned. Independent hosted runners each running their own four-node cluster provide repeated single-host observations. They do not form a D2 cluster.
 
 | Gate | Evidence | Decision |
 |---|---|---|
-| W12 | [Preflight and two local rehearsals](w12/README.md) | Await four distinct physical servers, a separate Linux x86_64 client, dedicated volumes and approved operations |
+| W12 | [Preflight and two local rehearsals](w12/README.md) | The preflight accepts physical servers or VMs on five different hypervisors. Await allocation, dedicated volumes and approved operations |
 | W13–14 | No D2 run | Blocked on W12. Verify cross-endpoint conditions and visibility before editing, quorum loss, rejoin and reconciliation |
 | W15 | [Published alpha.2 controls](w15/README.md) | Available for comparison |
 | W16 | [Journal, directory and PUT timing](w16/barrier.en.md) | Original three within budget on replay. Barrier 44/48, buffered 43/48. Keep lab-only |

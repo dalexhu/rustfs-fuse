@@ -6,7 +6,7 @@ import re
 import sys
 import time
 
-from w12 import Blocked, IMAGE, STORAGE, inventory, load, plan, require, unique
+from w12 import Blocked, IMAGE, ROLES, STORAGE, inventory, load, plan, require, unique
 
 ROUTES = list(STORAGE) + ["proxy"]
 
@@ -50,6 +50,9 @@ def d2(data, outcome):
     require(set(nodes) == set(STORAGE) and all(nodes[r]["online"] is True and
             nodes[r]["fs_uuid"] == data["hosts"][r]["fs_uuid"] for r in STORAGE),
             "unexpected placement")
+    # Observed again after cleanup. A guest that moved could have shared a failure domain.
+    require(outcome["placement_after"] == {r: data["hosts"][r]["hypervisor"] for r in ROLES},
+            "placement changed or not rechecked")
     require(outcome["sets"] == [4] and outcome["parity"] == 2, "unexpected layout")
     markers = outcome["markers"]
     require(set(markers) == set(ROUTES) and len({m["sha256"] for m in markers.values()}) == 5,
@@ -80,7 +83,8 @@ def d2(data, outcome):
 def blank(data):
     return dict(binding=inventory(data), run=data["run"], image=IMAGE, preflight_passed=False,
                 completed=0, tls_verified=False, host_preserved=False, proxy_retries=None,
-                nodes={r: dict(online=False, fs_uuid="") for r in STORAGE}, sets=[], parity=None,
+                nodes={r: dict(online=False, fs_uuid="") for r in STORAGE},
+                placement_after=dict.fromkeys(ROLES), sets=[], parity=None,
                 markers={r: dict(sha256="", reads={s: dict(sha256="", backend="") for s in ROUTES})
                          for r in ROUTES}, ownership_verified=False, drafts_accounted=False,
                 remaining=dict.fromkeys(("buckets", "uploads", "identities", "processes", "mounts")))
@@ -96,7 +100,8 @@ def check(mode, files):
         scope = "D1_CONTROL_ONLY"
     else:
         inventories = [load(folder / "inventory.json") for folder in files]
-        require(inventories[0]["hosts"] == inventories[1]["hosts"], "mixed hosts")
+        require(all(inventories[0][k] == inventories[1][k] for k in ("hosts", "placement")),
+                "mixed hosts")
         rounds = []
         previous = 0
         for data, folder in zip(inventories, files):
@@ -107,7 +112,8 @@ def check(mode, files):
                     "overlapping cycles")
             rounds.append(d2(data, outcome))
             previous = outcome["completed"]
-        scope = "D2_OPERATOR_RECORDS_ONLY"
+        scope = ("D2_VM_OPERATOR_RECORDS_ONLY" if inventories[0]["placement"] == "vm"
+                 else "D2_OPERATOR_RECORDS_ONLY")
     require(len({r["run"] for r in rounds}) == 2, "duplicate run")
     return dict(scope=scope, image=IMAGE, rounds=rounds, quorum="not inferred")
 
